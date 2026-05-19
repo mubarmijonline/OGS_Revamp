@@ -1,7 +1,7 @@
 name: ogs_center_revamp
 description: "OGS Center - Educational Platform Mobile App"
 publish_to: 'none'
-version: 1.2.6+13
+version: 1.2.15+23
 
 flutter_launcher_icons:
   android: true

@@ -39,14 +39,18 @@ class ClassesRepository {
   }
 
   /// API #25 — OgsWalletTransactionsCall
+  /// `classId` is optional: omit it to get the entire wallet ledger across
+  /// every class for the student (backend supports this since the May'26 fix).
   Future<ApiResponse<List<Map<String, dynamic>>>> getWalletTransactions({
     required int studentId,
-    required int classId,
+    int? classId,
   }) async {
     try {
+      final body = <String, dynamic>{'student_id': studentId};
+      if (classId != null) body['class_id'] = classId;
       final response = await _dio.postJson(
         ApiConstants.walletTransactions,
-        data: {'student_id': studentId, 'class_id': classId},
+        data: body,
       );
 
       final map = DioClient.parseResponseMap(response.data);
@@ -66,14 +70,19 @@ class ClassesRepository {
   }
 
   /// API #23 — OgsWalletRequestDataCall
+  /// `classId` is optional: omit it to get every wallet request for the
+  /// student across all classes (including rejected ones whose class was
+  /// never registered).
   Future<ApiResponse<List<Map<String, dynamic>>>> getWalletRequestData({
     required int studentId,
-    required int classId,
+    int? classId,
   }) async {
     try {
+      final body = <String, dynamic>{'student_id': studentId};
+      if (classId != null) body['class_id'] = classId;
       final response = await _dio.postJson(
         ApiConstants.walletRequestData,
-        data: {'student_id': studentId, 'class_id': classId},
+        data: body,
       );
 
       final map = DioClient.parseResponseMap(response.data);

@@ -9,6 +9,23 @@ import '../../../core/network/dio_client.dart';
 
 import '../../../core/utils/extensions.dart';
 
+/// Simple value object for an educational system option returned by
+/// `/mobile_get_educational_systems`.
+class EducationalSystem {
+  final int eduId;
+  final String name;
+
+  const EducationalSystem({required this.eduId, required this.name});
+
+  factory EducationalSystem.fromJson(Map<String, dynamic> json) {
+    final id = json['edu_id'];
+    return EducationalSystem(
+      eduId: id is num ? id.toInt() : int.tryParse(id?.toString() ?? '') ?? 0,
+      name: json['educational_system']?.toString() ?? '',
+    );
+  }
+}
+
 /// Repository for all authentication API calls
 class AuthRepository {
   final DioClient _client;
@@ -267,20 +284,36 @@ class AuthRepository {
     }
   }
 
-  /// API 7: Send WhatsApp code
-  Future<ApiResponse> sendWaCode({
+  /// API 7: Send WhatsApp code.
+  ///
+  /// [email] is optional. When provided, the backend will use it as the
+  /// email fallback if the WhatsApp send fails (otherwise the backend
+  /// looks up student_email by mobile). The response now includes a
+  /// `delivery_method` field ("whatsapp" or "email") which the caller
+  /// can read from `result.data['delivery_method']` to inform the user
+  /// where the OTP was actually sent.
+  Future<ApiResponse<Map<String, dynamic>>> sendWaCode({
     required String mobile,
     required String accountType,
+    String? email,
   }) async {
     debugPrint('═══════════════════════════════════════════');
     debugPrint('[AuthRepo] SEND WA CODE REQUEST');
     debugPrint('[AuthRepo] mobile: $mobile');
     debugPrint('[AuthRepo] accountType: $accountType');
+    debugPrint('[AuthRepo] email: ${email ?? '<none>'}');
     debugPrint('═══════════════════════════════════════════');
     try {
+      final body = <String, dynamic>{
+        'mobile': mobile,
+        'account_type': accountType,
+      };
+      if (email != null && email.trim().isNotEmpty) {
+        body['email'] = email.trim();
+      }
       final response = await _client.postJson(
         ApiConstants.sendWaCode,
-        data: {'mobile': mobile, 'account_type': accountType},
+        data: body,
       );
       debugPrint('[AuthRepo] SEND WA CODE RAW RESPONSE statusCode: ${response.statusCode}');
       debugPrint('[AuthRepo] SEND WA CODE RAW RESPONSE data: ${response.data}');
@@ -290,12 +323,58 @@ class AuthRepository {
         debugPrint('[AuthRepo] SEND WA CODE → FAILURE: map is null');
         return ApiResponse.failure(message: 'Invalid response');
       }
-      final result = ApiResponse.fromJson(map);
-      debugPrint('[AuthRepo] SEND WA CODE RESULT → success: ${result.success}, state: ${result.state}');
+      final result = ApiResponse.fromJson(
+        map,
+        fromData: (data) => data is Map
+            ? Map<String, dynamic>.from(data)
+            : <String, dynamic>{},
+      );
+      debugPrint('[AuthRepo] SEND WA CODE RESULT → success: ${result.success}, state: ${result.state}, delivery_method: ${result.data?['delivery_method']}');
       debugPrint('═══════════════════════════════════════════');
       return result;
     } catch (e) {
       debugPrint('[AuthRepo] SEND WA CODE ERROR: $e');
+      return ApiResponse.failure(message: e.toString());
+    }
+  }
+
+  /// Fetch the list of educational systems for the sign-up dropdown.
+  /// Returns an empty list on failure so the caller can fall back to a
+  /// hard-coded default if desired.
+  Future<ApiResponse<List<EducationalSystem>>> getEducationalSystems() async {
+    try {
+      final response = await _client.postJson(
+        ApiConstants.getEducationalSystems,
+        data: const <String, dynamic>{},
+      );
+      debugPrint('[AuthRepo] GET EDU SYSTEMS RAW: ${response.data}');
+      final map = DioClient.parseResponseMap(response.data);
+      if (map == null) {
+        return ApiResponse.failure(message: 'Invalid response');
+      }
+      final state = map['state']?.toString() ?? '';
+      if (state != 'success') {
+        return ApiResponse(
+          success: false,
+          state: state,
+          message: map['reason']?.toString() ?? state,
+          data: const <EducationalSystem>[],
+        );
+      }
+      final raw = map['data'];
+      final list = <EducationalSystem>[];
+      if (raw is List) {
+        for (final item in raw) {
+          if (item is Map) {
+            list.add(EducationalSystem.fromJson(
+              Map<String, dynamic>.from(item),
+            ));
+          }
+        }
+      }
+      return ApiResponse.success(data: list);
+    } catch (e) {
+      debugPrint('[AuthRepo] GET EDU SYSTEMS ERROR: $e');
       return ApiResponse.failure(message: e.toString());
     }
   }

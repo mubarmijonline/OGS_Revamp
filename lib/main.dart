@@ -15,6 +15,7 @@ import 'core/utils/connectivity_service.dart';
 import 'firebase_options.dart';
 import 'firebase/messaging/push_notification_service.dart';
 import 'shared/providers/app_state_provider.dart';
+import 'shared/widgets/in_app_notification_banner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -110,7 +111,9 @@ class OgsApp extends ConsumerWidget {
         return MediaQuery(
           data: MediaQuery.of(context)
               .copyWith(textScaler: const TextScaler.linear(1.0)),
-          child: child ?? const SizedBox.shrink(),
+          child: InAppNotificationHost(
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
       },
     );

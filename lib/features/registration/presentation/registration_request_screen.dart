@@ -1270,6 +1270,9 @@ class _RegistrationRequestScreenState
   // -- Class summary header card --------------------------------------
   Widget _buildClassSummary() {
     final cls = widget.classModel;
+    final isSession = cls.paymentType.toLowerCase() == 'session';
+    final group = (_selectedGroup ?? cls.classGroup).trim();
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1278,83 +1281,256 @@ class _RegistrationRequestScreenState
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: AppColors.primary.withValues(alpha: 0.12)),
       ),
-      child: Row(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.accent.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(Icons.school_rounded, size: 22, color: AppColors.accent),
+          // Header row: icon + subject + instructor
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.school_rounded,
+                    size: 22, color: AppColors.accent),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      cls.effectiveDisplayName,
+                      style: AppTextStyles.titleMedium.copyWith(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                      softWrap: true,
+                    ),
+                    if (cls.drName.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.person_outline,
+                              size: 14, color: AppColors.textSecondary),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              'Dr. ${cls.drName}',
+                              style: AppTextStyles.bodySmall.copyWith(
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                              softWrap: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
+
+          const SizedBox(height: 12),
+
+          // Chip row — Payment Per + System + Group (wraps gracefully)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (cls.paymentType.isNotEmpty)
+                _summaryChip(
+                  label:
+                      'Payment Per: ${cls.paymentType[0].toUpperCase()}${cls.paymentType.substring(1)}',
+                  bg: isSession
+                      ? AppColors.info.withValues(alpha: 0.1)
+                      : AppColors.accent.withValues(alpha: 0.15),
+                  fg: isSession ? AppColors.info : AppColors.accentDark,
+                ),
+              if (cls.educationalSystem.isNotEmpty)
+                _summaryChip(
+                  label: cls.educationalSystem,
+                  icon: Icons.school_outlined,
+                  bg: AppColors.background,
+                  fg: AppColors.textSecondary,
+                ),
+              if (group.isNotEmpty)
+                _summaryChip(
+                  label: 'Group: $group',
+                  icon: Icons.group_outlined,
+                  bg: AppColors.background,
+                  fg: AppColors.textSecondary,
+                ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          // Fees row — Fees | Min
+          Container(
+            width: double.infinity,
+            padding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.divider.withValues(alpha: 0.6),
+              ),
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 6,
+              children: [
+                _feeBlock('Fees', '${cls.budget} EGP'),
+                if (cls.minClassFees > 0) ...[
+                  Container(
+                    width: 1,
+                    height: 24,
+                    color: AppColors.divider,
+                  ),
+                  _feeBlock('Min', '${cls.minClassFees} EGP'),
+                ],
+              ],
+            ),
+          ),
+
+          // Extra details (e.g. "Payment will be paid for the whole class")
+          if (cls.extraDetails.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(cls.effectiveDisplayName,
-                    style: AppTextStyles.titleMedium.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w700,
-                    )),
-                if (cls.drName.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(cls.drName,
-                      style: AppTextStyles.bodySmall.copyWith(
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      )),
-                ],
-                const SizedBox(height: 8),
-                if (cls.paymentType.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: cls.paymentType.toLowerCase() == 'session'
-                          ? AppColors.info.withValues(alpha: 0.1)
-                          : AppColors.accent.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
+                const Icon(Icons.info_outline_rounded,
+                    size: 14, color: AppColors.textSecondary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    cls.extraDetails,
+                    style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.textSecondary,
+                      fontStyle: FontStyle.italic,
                     ),
-                    child: Text(
-                      'Payment Per: ${cls.paymentType[0].toUpperCase()}${cls.paymentType.substring(1)}',
-                      style: AppTextStyles.labelSmall.copyWith(
-                        color: cls.paymentType.toLowerCase() == 'session'
-                            ? AppColors.info
-                            : AppColors.accentDark,
-                        fontWeight: FontWeight.w600,
+                    softWrap: true,
+                  ),
+                ),
+              ],
+            ),
+          ],
+
+          // Full Details text block (long content allowed)
+          if (cls.details.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: AppColors.textHint.withValues(alpha: 0.3),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.description_outlined,
+                          size: 14, color: AppColors.textSecondary),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Details',
+                        style: AppTextStyles.labelSmall.copyWith(
+                          color: AppColors.textSecondary,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.3,
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // SelectableText so long content can be copied / read fully
+                  SelectableText(
+                    cls.details,
+                    style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.textPrimary,
+                      height: 1.45,
                     ),
                   ),
                 ],
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    if (cls.educationalSystem.isNotEmpty) ...[
-                      Icon(Icons.school_outlined,
-                          size: 14, color: AppColors.textSecondary),
-                      const SizedBox(width: 4),
-                      Text(cls.educationalSystem,
-                          style: AppTextStyles.bodySmall
-                              .copyWith(color: AppColors.textSecondary)),
-                      const Spacer(),
-                    ],
-                    Text(
-                      '${cls.budget} EGP',
-                      style: AppTextStyles.labelLarge.copyWith(
-                        color: AppColors.accent,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    ).animate().fadeIn(duration: 300.ms);
+  }
+
+  Widget _summaryChip({
+    required String label,
+    Color? bg,
+    Color? fg,
+    IconData? icon,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg ?? AppColors.background,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: fg ?? AppColors.textSecondary),
+            const SizedBox(width: 4),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              style: AppTextStyles.labelSmall.copyWith(
+                color: fg ?? AppColors.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+              softWrap: true,
             ),
           ),
         ],
       ),
-    ).animate().fadeIn(duration: 300.ms);
+    );
+  }
+
+  Widget _feeBlock(String label, String value) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: AppTextStyles.caption.copyWith(
+            color: AppColors.textSecondary,
+            letterSpacing: 0.3,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: AppTextStyles.titleSmall.copyWith(
+            color: AppColors.primary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      ],
+    );
   }
 }

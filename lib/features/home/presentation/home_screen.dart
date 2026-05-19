@@ -16,6 +16,7 @@ import '../../../shared/providers/app_state_provider.dart';
 import '../../../shared/widgets/class_card.dart';
 import '../../../shared/widgets/empty_state.dart';
 import '../../../firebase/auth/firebase_auth_manager.dart';
+import '../../../firebase/messaging/push_notification_service.dart';
 import '../../../shared/widgets/celebration_overlay.dart';
 import '../../../shared/widgets/no_internet_banner.dart';
 import '../../../shared/widgets/skeleton_loader.dart';
@@ -96,10 +97,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     // ── User validity gate (PRD: check user is valid and exists) ──
     try {
-      final currentUser = FirebaseAuthManager.instance.currentUser;
+      var currentUser = FirebaseAuthManager.instance.currentUser;
+
+      // Auto-login self-heal: OGS session is valid (we're on Home with a
+      // studentID) but Firebase has no session — happens when the original
+      // sign-in failed because the Firebase password was stale. Mint a
+      // custom token server-side so we can register the FCM token.
       if (currentUser == null) {
-        // Firebase Auth session may be absent after external password reset.
-        // Firebase auth is non-blocking — only warn; don't gate the app on it.
+        final appState = ref.read(appStateProvider);
+        if (appState.studentID > 0 && appState.studentMobile.isNotEmpty) {
+          debugPrint(
+            '[Auth] auto-login: no Firebase session, requesting custom token',
+          );
+          currentUser =
+              await FirebaseAuthManager.instance.signInWithCustomTokenFromBackend(
+            mobile: appState.studentMobile,
+          );
+        }
+      }
+
+      if (currentUser == null) {
+        // Custom-token path also failed (backend down / not yet deployed).
+        // Don't gate the app — log and move on.
         debugPrint('User validity: no Firebase Auth user (non-blocking)');
       } else {
         final invalid = await FirestoreCollections.isUserRecordInvalid(currentUser.uid);
@@ -111,6 +130,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           } catch (_) {}
           if (mounted) context.go(RouteNames.loginPage);
           return;
+        }
+        // Ensure this device's FCM token is registered for the logged-in
+        // student (covers users who logged in before token sync was added).
+        final appState = ref.read(appStateProvider);
+        if (appState.studentID > 0) {
+          PushNotificationService.instance.syncFcmTokenToFirestore(
+            uid: currentUser.uid,
+            studentId: appState.studentID,
+            mobile: appState.studentMobile,
+          );
         }
       }
     } catch (e) {
@@ -175,10 +204,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final data = doc.data();
           final content = (data['content'] ?? '').toString().toLowerCase();
           final title = (data['title'] ?? '').toString().toLowerCase();
-          if (content.contains('approved') || title.contains('approved')) {
+          // Celebrate ONLY when the attendance is actually confirmed.
+          // "Approved" in OGS still means "Approved - Pending Confirmation",
+          // so it is NOT a moment to fire confetti.
+          final isConfirmation =
+              content.contains('confirmed') || title.contains('confirmed');
+          final isApprovalOnly = (content.contains('approved') ||
+                  title.contains('approved')) &&
+              !isConfirmation;
+          if (isConfirmation) {
             _triggerCelebration();
             _loadData();
             break; // one celebration per batch is enough
+          } else if (isApprovalOnly) {
+            // Refresh data so the card flips to "Pending Confirmation",
+            // but do NOT celebrate yet.
+            _loadData();
           }
         }
       },
@@ -428,10 +469,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       // Use recent attendance record (has actual attendance_id) if available
       final recentRec = _recentAttendanceMap[cls.effectiveDisplayName];
 
-      // Determine receipt type and record id
+      // Determine receipt type and record id.
+      // IMPORTANT: while the request is still in "Approved - Pending Confirmation",
+      // always open the attendance_request receipt — the attendance row may exist
+      // already (created on approval) but its own status is "Confirmed", which
+      // misleads the user into thinking the attendance itself is confirmed.
+      final isPendingConfirmation = status == 'approved - pending confirmation';
       final hasAttendance = recentRec?['attendance_id'] != null && recentRec?['attendance_id'] != 0;
-      final receiptType = hasAttendance ? 'attendance' : 'attendance_request';
-      final recordId = hasAttendance
+      final useAttendanceReceipt = hasAttendance && !isPendingConfirmation;
+      final receiptType = useAttendanceReceipt ? 'attendance' : 'attendance_request';
+      final recordId = useAttendanceReceipt
           ? recentRec!['attendance_id'] as int
           : (reqData?['attendance_request_id'] as int? ?? 0);
 
@@ -854,42 +901,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
         const SizedBox(height: 28),
 
-        // Quick Access — Recent Activity + Attendance History
+        // Quick Access — Wallet Activity + Attendance Activity, then a
+        // full-width Track Your Requests card below.
         _buildSectionHeader('Quick Access', Icons.dashboard_rounded),
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
               child: _buildQuickAccessCard(
-                icon: Icons.timeline_rounded,
-                label: 'Recent Activity',
-                onTap: () => context.push(RouteNames.recentActivity),
+                icon: Icons.account_balance_wallet_rounded,
+                label: 'Wallet Activity',
+                onTap: () => context.push(RouteNames.walletActivity),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: _buildQuickAccessCard(
-                icon: Icons.history_rounded,
-                label: 'Attendance History',
-                onTap: () => context.push(RouteNames.attendanceRequestList),
+                icon: Icons.event_available_rounded,
+                label: 'Attendance Activity',
+                onTap: () => context.push(RouteNames.attendanceActivity),
               ),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _buildQuickAccessCard(
-                icon: Icons.receipt_long_rounded,
-                label: 'Payments',
-                onTap: () => context.push(RouteNames.payments),
-              ),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(child: SizedBox()),
-          ],
-        ),
+        _buildWideTrackRequestsCard(),
 
         const SizedBox(height: 28),
 
@@ -1157,6 +1193,81 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
         ],
+      ),
+    ).animate().fadeIn(duration: 300.ms);
+  }
+
+  Widget _buildWideTrackRequestsCard() {
+    return GestureDetector(
+      onTap: () => context.push(RouteNames.trackRequests),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              AppColors.warning.withValues(alpha: 0.14),
+              AppColors.warning.withValues(alpha: 0.05),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: AppColors.warning.withValues(alpha: 0.25),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withValues(alpha: 0.18),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                Icons.fact_check_rounded,
+                color: AppColors.warning,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Track Your Requests',
+                    style: AppTextStyles.bodyMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Attendance · Wallet top-ups · Payments',
+                    style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.chevron_right_rounded,
+              color: AppColors.warning,
+              size: 22,
+            ),
+          ],
+        ),
       ),
     ).animate().fadeIn(duration: 300.ms);
   }

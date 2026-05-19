@@ -948,7 +948,6 @@ class _WalletRequestScreenState extends ConsumerState<WalletRequestScreen> {
             items: [
               _summaryRow('Subject', _selectedSubject),
               _summaryRow('Dr.', _selectedDrName),
-              _summaryRow('Wallet Balance', '$_walletBalance EGP'),
             ],
           ),
           const SizedBox(height: 12),
@@ -983,7 +982,66 @@ class _WalletRequestScreenState extends ConsumerState<WalletRequestScreen> {
   }
 
   Widget _buildPriceBreakdownCard() {
-    final remaining = _remaining > 0 ? _remaining : _classFees - _totalPaid;
+    final isWallet = widget.paymentType.toLowerCase() == 'session';
+    final paidAmount = int.tryParse(_totalAmountCtrl.text.trim()) ?? 0;
+
+    final List<Widget> rows;
+    if (isWallet) {
+      // Wallet top-up flow:
+      //   1) Money in: Wallet Balance + Total Paid → Wallet After (top-up)
+      //   2) Money out (when attendance is taken later): Wallet After
+      //      − Session Price → Wallet After Attendance
+      final walletAfter = _walletBalance + paidAmount;
+      final walletAfterAttendance = walletAfter - _classFees;
+      rows = [
+        _breakdownRow('Wallet Balance', 'EGP $_walletBalance'),
+        _breakdownRow('Total Paid', 'EGP $paidAmount'),
+        _breakdownRow(
+          'Wallet After',
+          'EGP $walletAfter',
+          bold: true,
+          valueColor: AppColors.success,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Divider(height: 1, color: AppColors.divider),
+        ),
+        _breakdownRow('Session Price', 'EGP $_classFees'),
+        _breakdownRow(
+          'Wallet After Taking Attendance',
+          'EGP $walletAfterAttendance',
+          bold: true,
+          valueColor: walletAfterAttendance < 0
+              ? AppColors.error
+              : AppColors.success,
+        ),
+      ];
+    } else {
+      // Class payment: track outstanding class fees.
+      final remainingBefore =
+          _remaining > 0 ? _remaining : (_classFees - _totalPaid);
+      final remainingAfter = remainingBefore - paidAmount;
+      rows = [
+        _breakdownRow('Total Class Fees', 'EGP $_classFees'),
+        _breakdownRow('Total Paid Before', 'EGP $_totalPaid'),
+        _breakdownRow('Remaining', 'EGP $remainingBefore'),
+        if (_refundAmount > 0)
+          _breakdownRow('Refund', 'EGP $_refundAmount'),
+        _breakdownRow('Money Paid', 'EGP $paidAmount'),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Divider(height: 1, color: AppColors.divider),
+        ),
+        _breakdownRow(
+          'Remaining After',
+          'EGP $remainingAfter',
+          bold: true,
+          valueColor:
+              remainingAfter > 0 ? AppColors.error : AppColors.success,
+        ),
+      ];
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -997,26 +1055,14 @@ class _WalletRequestScreenState extends ConsumerState<WalletRequestScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.receipt_long_outlined, size: 18, color: AppColors.accent),
+              const Icon(Icons.receipt_long_outlined,
+                  size: 18, color: AppColors.accent),
               const SizedBox(width: 8),
               Text('Price Breakdown', style: AppTextStyles.titleMedium),
             ],
           ),
           const SizedBox(height: 12),
-          _breakdownRow('Class Fees', 'EGP $_classFees'),
-          _breakdownRow('Total Paid', 'EGP $_totalPaid'),
-          if (_refundAmount > 0)
-            _breakdownRow('Refund', 'EGP $_refundAmount'),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Divider(height: 1, color: AppColors.divider),
-          ),
-          _breakdownRow(
-            'Remaining',
-            'EGP $remaining',
-            bold: true,
-            valueColor: remaining > 0 ? AppColors.error : AppColors.success,
-          ),
+          ...rows,
         ],
       ),
     );

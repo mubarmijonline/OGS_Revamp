@@ -423,13 +423,6 @@ class _RegistrationScreenState extends ConsumerState<RegistrationScreen>
             Tab(text: 'Your Requests'),
           ],
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.list_alt_rounded),
-            tooltip: 'Attendance Requests',
-            onPressed: () => context.push(RouteNames.attendanceRequestList),
-          ),
-        ],
       ),
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/route_names.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
-import '../../../shared/widgets/app_button.dart';
 import '../../home/data/home_repository.dart';
 import '../data/classes_repository.dart';
 
@@ -133,105 +133,43 @@ class _ClassDetailsScreenState extends ConsumerState<ClassDetailsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: CustomScrollView(
-        slivers: [
-          // Hero header
-          SliverAppBar(
-            expandedHeight: 200,
-            pinned: true,
-            backgroundColor: AppColors.primary,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [AppColors.primary, Color(0xFF1A3F6F)],
-                  ),
-                ),
-                child: SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 60, 24, 20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.subject,
-                          style: AppTextStyles.headlineMedium.copyWith(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            const Icon(Icons.person_outline,
-                                color: Colors.white70, size: 16),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                widget.drName,
-                                style: AppTextStyles.bodyMedium.copyWith(
-                                  color: Colors.white70,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        // Rating display
-                        if (_rating != null)
-                          Row(
-                            children: [
-                              ...List.generate(5, (i) {
-                                return Icon(
-                                  i < _rating!.round()
-                                      ? Icons.star_rounded
-                                      : Icons.star_border_rounded,
-                                  color: AppColors.accent,
-                                  size: 18,
-                                );
-                              }),
-                              const SizedBox(width: 6),
-                              Text(
-                                _rating!.toStringAsFixed(1),
-                                style: AppTextStyles.labelSmall.copyWith(
-                                  color: Colors.white70,
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-              onPressed: () => context.pop(),
-            ),
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
+        leadingWidth: 56,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 12),
+          child: _circleIconButton(
+            icon: Icons.arrow_back_rounded,
+            onTap: () => context.pop(),
           ),
-
-          // Summary content
-          SliverToBoxAdapter(
-            child: _buildSummaryTab(),
-          ),
-        ],
+        ),
       ),
-
-      // Action buttons
-      bottomNavigationBar: _buildActionButtons(),
+      body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildBalanceHero().animate().fadeIn(duration: 350.ms).slideY(
+                  begin: 0.05, end: 0, duration: 350.ms, curve: Curves.easeOut),
+              const SizedBox(height: 18),
+              _buildQuickActions().animate().fadeIn(
+                  delay: 80.ms, duration: 350.ms),
+              const SizedBox(height: 22),
+              _buildHistorySection().animate().fadeIn(
+                  delay: 160.ms, duration: 350.ms),
+            ],
+          ),
+        ),
     );
   }
 
-  Widget _buildSummaryTab() {
+  // ─────────────────────── Balance Hero Card ───────────────────────
+
+  Widget _buildBalanceHero() {
     final isSession = widget.paymentType.toLowerCase() == 'session';
     final fees = (widget.classFees is num)
         ? (widget.classFees as num).toInt()
@@ -239,185 +177,241 @@ class _ClassDetailsScreenState extends ConsumerState<ClassDetailsScreen> {
     final paid = (widget.totalPaid is num)
         ? (widget.totalPaid as num).toInt()
         : int.tryParse(widget.totalPaid?.toString() ?? '0') ?? 0;
-    final refund = widget.refundAmount;
-    // Use server-computed remaining directly (backend: class_fees - total_paid + refund_amount)
     final remaining = widget.remaining;
 
-    return Padding(
-      padding: const EdgeInsets.all(16),
+    final headlineLabel =
+        isSession ? 'Wallet Balance' : 'Remaining';
+    final headlineValue =
+        isSession ? _walletBalance : remaining;
+    final headlineColor = isSession
+        ? Colors.white
+        : (remaining > 0
+            ? AppColors.accentLight
+            : Colors.white);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [AppColors.primaryDark, AppColors.primary, AppColors.primaryLight],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.25),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
+          ),
+        ],
+      ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Payment Receipt Card ──
-          Container(
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
+          // Subject + instructor + rating
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Payment Information',
-                    style: AppTextStyles.titleLarge.copyWith(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    isSession ? 'Session Payment' : 'Class Payment',
-                    style: AppTextStyles.bodyMedium.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Divider(height: 1),
-                  const SizedBox(height: 16),
-
-                  if (isSession) ...[
-                    _receiptRow('Wallet Balance', '$_walletBalance EGP'),
-                    const SizedBox(height: 4),
-                    const Divider(height: 1),
-                    const SizedBox(height: 16),
-                  ],
-
-                  // Financial Breakdown
-                  if (isSession) ...[
-                    _receiptRow('Session Price', '$fees EGP'),
-                    _receiptRow('Total Refund', '$refund EGP'),
-                  ] else ...[
-                    _receiptRow('Course Fees', '$fees EGP'),
-                    _receiptRow('Total Paid', '$paid EGP'),
-                    _receiptRow('Total Refund', '$refund EGP'),
-
-                    // Remaining highlight (class only)
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.symmetric(vertical: 8),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: remaining > 0
-                            ? AppColors.error.withValues(alpha: 0.06)
-                            : AppColors.primary.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            'Remaining',
-                            style: AppTextStyles.bodyMedium.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: remaining > 0
-                                  ? AppColors.error
-                                  : AppColors.primary,
-                            ),
-                          ),
-                          Text(
-                            '$remaining EGP',
-                            style: AppTextStyles.titleLarge.copyWith(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: remaining > 0
-                                  ? AppColors.error
-                                  : AppColors.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  const SizedBox(height: 8),
-                  const Divider(height: 1),
-                  const SizedBox(height: 16),
-
-                  // Info rows
-                  _receiptRow('Payment Type', widget.paymentType),
-                ],
+                child: const Icon(Icons.menu_book_rounded,
+                    color: Colors.white, size: 22),
               ),
-            ),
-          ).animate().fadeIn(duration: 400.ms),
-
-          // ── Attendance History Card ──
-          if (_attendanceHistory.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.04),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Padding(
-                padding: const EdgeInsets.all(20),
+              const SizedBox(width: 12),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Attendance History',
+                      widget.subject,
                       style: AppTextStyles.titleLarge.copyWith(
-                        fontSize: 18,
+                        color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(height: 16),
-                    const Divider(height: 1),
-                    const SizedBox(height: 16),
-                    ..._attendanceHistory.take(5).map((row) {
-                      final date = row['date']?.toString() ?? '';
-                      final amount = row['money_paid']?.toString() ?? '0';
-                      return _receiptRow(date, '$amount EGP');
-                    }),
+                    const SizedBox(height: 2),
+                    Text(
+                      'ID: ${widget.classId}',
+                      style: AppTextStyles.labelSmall.copyWith(
+                        color: Colors.white60,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        const Icon(Icons.person_outline,
+                            color: Colors.white70, size: 13),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            widget.drName,
+                            style: AppTextStyles.bodySmall.copyWith(
+                              color: Colors.white70,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
-            ).animate().fadeIn(duration: 400.ms, delay: 100.ms),
-          ],
+              if (_rating != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.star_rounded,
+                          color: AppColors.accent, size: 14),
+                      const SizedBox(width: 2),
+                      Text(
+                        _rating!.toStringAsFixed(1),
+                        style: AppTextStyles.labelSmall.copyWith(
+                          color: AppColors.accentLight,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 22),
+          // Headline value
+          Text(
+            headlineLabel,
+            style: AppTextStyles.bodySmall.copyWith(
+              color: Colors.white.withValues(alpha: 0.7),
+              letterSpacing: 0.4,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '$headlineValue',
+                style: AppTextStyles.displayLarge.copyWith(
+                  color: headlineColor,
+                  fontSize: 36,
+                  fontWeight: FontWeight.w800,
+                  height: 1,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  'EGP',
+                  style: AppTextStyles.titleMedium.copyWith(
+                    color: Colors.white.withValues(alpha: 0.75),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            isSession ? 'Session Payment' : 'Class Payment',
+            style: AppTextStyles.caption.copyWith(
+              color: Colors.white.withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 18),
+          // Income / Expense pills row
+          Row(
+            children: [
+              Expanded(
+                child: _statPill(
+                  icon: isSession
+                      ? Icons.south_west_rounded
+                      : Icons.account_balance_wallet_rounded,
+                  label: isSession ? 'Session Price' : 'Course Fees',
+                  value: '$fees',
+                ),
+              ),
+              if (!isSession) ...[
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _statPill(
+                    icon: Icons.check_circle_outline_rounded,
+                    label: 'Total Paid',
+                    value: '$paid',
+                  ),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _receiptRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+  Widget _statPill({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.08),
+        ),
+      ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 140,
-            child: Text(
-              label,
-              style: AppTextStyles.bodySmall.copyWith(
-                color: AppColors.textSecondary,
-                fontSize: 13,
-              ),
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.22),
+              shape: BoxShape.circle,
             ),
+            child: Icon(icon, color: AppColors.accentLight, size: 14),
           ),
+          const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              value,
-              style: AppTextStyles.bodyMedium.copyWith(
-                fontWeight: FontWeight.w700,
-                fontSize: 15,
-              ),
-              textAlign: TextAlign.end,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: AppTextStyles.caption.copyWith(
+                    color: Colors.white.withValues(alpha: 0.6),
+                    fontSize: 10,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  '$value EGP',
+                  style: AppTextStyles.titleSmall.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
             ),
           ),
         ],
@@ -425,122 +419,478 @@ class _ClassDetailsScreenState extends ConsumerState<ClassDetailsScreen> {
     );
   }
 
-  Widget _buildActionButtons() {
-    final isSession = widget.paymentType.toLowerCase() == 'session';
-    final bottomPadding = MediaQuery.of(context).padding.bottom;
+  // ─────────────────────── Quick Actions Grid ───────────────────────
 
-    return SafeArea(
-      top: false,
-      child: Container(
-      padding: EdgeInsets.fromLTRB(16, 12, 16, 24 + bottomPadding),
+  Widget _buildQuickActions() {
+    final isSession = widget.paymentType.toLowerCase() == 'session';
+    final actions = <_QuickAction>[
+      if (widget.showAttendanceButton)
+        _QuickAction(
+          icon: Icons.fact_check_outlined,
+          label: 'Attendance',
+          highlight: true,
+          onTap: _onAttendanceTap,
+        ),
+      if (isSession)
+        _QuickAction(
+          icon: Icons.account_balance_wallet_outlined,
+          label: 'Wallet',
+          onTap: _onWalletTap,
+        )
+      else
+        _QuickAction(
+          icon: Icons.payment_rounded,
+          label: 'Pay',
+          onTap: _onPayTap,
+        ),
+      _QuickAction(
+        icon: Icons.star_outline_rounded,
+        label: 'Rate',
+        onTap: _onRateTap,
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
       decoration: BoxDecoration(
         color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -4),
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
       child: Row(
         children: [
-          if (widget.showAttendanceButton)
-            Expanded(
-              child: AppButton(
-                label: 'Attendance',
-                variant: AppButtonVariant.primary,
-                icon: Icons.fact_check_outlined,
-                onPressed: () {
-                  final totalPaidInt = (widget.totalPaid is num)
-                      ? (widget.totalPaid as num).toInt()
-                      : int.tryParse(widget.totalPaid?.toString() ?? '0') ?? 0;
-                  final classFeesInt = (widget.classFees is num)
-                      ? (widget.classFees as num).toInt()
-                      : int.tryParse(widget.classFees?.toString() ?? '0') ?? 0;
-                  context.push(RouteNames.attendanceRequest, extra: {
-                    'classId': widget.classId,
-                    'subject': widget.subject,
-                    'studentId': widget.studentId,
-                    'drName': widget.drName,
-                    'wallet': _walletBalance,
-                    'paymentType': widget.paymentType,
-                    'classFees': widget.classFees,
-                    'classFeeTotal': classFeesInt,
-                    'totalPaid': totalPaidInt,
-                    'remaining': widget.remaining,
-                    'refundAmount': widget.refundAmount,
-                    'noGroups': widget.noGroups,
-                    'tempSessionPrice': widget.tempSessionPrice,
-                    'appointmentClassGroup': widget.appointmentClassGroup,
-                    'appointmentGroupId': widget.appointmentGroupId,
-                    'appointmentId': widget.appointmentId,
-                    'startTime': widget.startTime,
-                    'endTime': widget.endTime,
-                    'appointmentRoom': widget.appointmentRoom,
-                  });
-                },
-              ),
-            ),
-          if (widget.showAttendanceButton)
-            const SizedBox(width: 8),
-          // PRD: session → Wallet button, class → no wallet button
-          if (isSession)
-            Expanded(
-              child: AppButton(
-                label: 'Wallet',
-                variant: AppButtonVariant.accent,
-                icon: Icons.account_balance_wallet_outlined,
-                onPressed: () {
-                  context.push(RouteNames.walletTransaction, extra: {
-                    'classId': widget.classId,
-                    'studentId': widget.studentId,
-                    'subject': widget.subject,
-                    'walletBalance': _walletBalance,
-                    'drName': widget.drName,
-                  });
-                },
-              ),
-            ),
-          // Class payment type → Pay Money button
-          if (!isSession)
-            Expanded(
-              child: AppButton(
-                label: 'Pay Money',
-                variant: AppButtonVariant.accent,
-                icon: Icons.payment_rounded,
-                onPressed: () {
-                  context.push(RouteNames.paymentRequest, extra: {
-                    'classId': widget.classId,
-                    'studentId': widget.studentId,
-                    'subject': widget.subject,
-                    'drName': widget.drName,
-                  });
-                },
-              ),
-            ),
-          if (isSession || widget.showAttendanceButton)
-            const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.star_outline_rounded),
-            color: AppColors.accent,
-            style: IconButton.styleFrom(
-              backgroundColor: AppColors.accent.withValues(alpha: 0.1),
-            ),
-            onPressed: () {
-              context.push(RouteNames.ratingPage, extra: {
-                'classId': widget.classId,
-                'studentId': widget.studentId,
-                'subject': widget.subject,
-                'drName': widget.drName,
-              });
-            },
-            tooltip: 'Rate',
-          ),
+          for (final a in actions)
+            Expanded(child: _quickActionTile(a)),
         ],
-      ),
       ),
     );
   }
+
+  Widget _quickActionTile(_QuickAction a) {
+    return InkWell(
+      onTap: a.onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: a.highlight
+                    ? AppColors.accent
+                    : AppColors.primary.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: a.highlight
+                    ? [
+                        BoxShadow(
+                          color: AppColors.accent.withValues(alpha: 0.35),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Icon(
+                a.icon,
+                color: a.highlight ? AppColors.textOnAccent : AppColors.primary,
+                size: 22,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              a.label,
+              style: AppTextStyles.caption.copyWith(
+                color: AppColors.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ─────────────────────── History Section ───────────────────────
+
+  Widget _buildHistorySection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+          child: Row(
+            children: [
+              Text(
+                'Attendance History',
+                style: AppTextStyles.titleMedium.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const Spacer(),
+              if (_attendanceHistory.length > 5)
+                Text(
+                  'See All',
+                  style: AppTextStyles.labelSmall.copyWith(
+                    color: AppColors.accentDark,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (_attendanceHistory.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Column(
+              children: [
+                Icon(Icons.event_busy_rounded,
+                    size: 36, color: AppColors.textHint),
+                const SizedBox(height: 8),
+                Text(
+                  'No attendance yet',
+                  style: AppTextStyles.bodyMedium.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.04),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                for (int i = 0; i < _attendanceHistory.take(5).length; i++) ...[
+                  _historyRow(_attendanceHistory[i]),
+                  if (i < _attendanceHistory.take(5).length - 1)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Divider(
+                        height: 1,
+                        color: AppColors.divider.withValues(alpha: 0.6),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _historyRow(Map<String, dynamic> row) {
+    final date = row['date']?.toString() ?? '';
+    final time = row['time']?.toString() ?? '';
+    final group = row['class_group']?.toString() ?? widget.subject;
+    final attendanceId =
+        int.tryParse(row['attendance_id']?.toString() ?? '') ?? 0;
+
+    // Resolve amount (money_paid is a double per backend spec; fall back to aliases)
+    final amount = _readAmount(row);
+    final currency = (row['currency']?.toString().isNotEmpty ?? false)
+        ? row['currency'].toString()
+        : 'EGP';
+    final paidVia = row['paid_via']?.toString() ?? '';
+
+    // Color rule: green when positive (credit/paid), red when negative, grey when zero
+    final Color amountColor = amount > 0
+        ? const Color(0xFF16A34A) // green
+        : amount < 0
+            ? AppColors.error
+            : AppColors.textSecondary;
+
+    final amountText = _formatAmount(amount, currency);
+    final paidViaLabel = _paidViaLabel(paidVia);
+    final paidViaIcon = _paidViaIcon(paidVia);
+
+    return InkWell(
+      onTap: attendanceId > 0
+          ? () => _openAttendanceReceipt(attendanceId)
+          : null,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: amountColor.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(paidViaIcon, color: amountColor, size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group,
+                    style: AppTextStyles.bodyMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Icon(Icons.calendar_today_rounded,
+                          size: 12, color: AppColors.textSecondary),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          time.isNotEmpty ? '$date · $time' : date,
+                          style: AppTextStyles.caption.copyWith(
+                            color: AppColors.textSecondary,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (paidViaLabel.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: amountColor.withValues(alpha: 0.10),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        paidViaLabel,
+                        style: AppTextStyles.caption.copyWith(
+                          color: amountColor,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  amountText,
+                  style: AppTextStyles.titleSmall.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: amountColor,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  currency,
+                  style: AppTextStyles.caption.copyWith(
+                    color: AppColors.textSecondary,
+                    fontSize: 10,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded,
+                size: 20, color: AppColors.textSecondary.withValues(alpha: 0.6)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  double _readAmount(Map<String, dynamic> row) {
+    const keys = [
+      'money_paid',
+      'actual_money_paid',
+      'total_money_paid',
+      'wallet_amount',
+      'amount_paid',
+      'paid_amount',
+    ];
+    for (final k in keys) {
+      final v = row[k];
+      if (v == null) continue;
+      if (v is num) return v.toDouble();
+      final parsed = double.tryParse(v.toString());
+      if (parsed != null) return parsed;
+    }
+    return 0.0;
+  }
+
+  String _formatAmount(double amount, String currency) {
+    final abs = amount.abs();
+    final str = abs == abs.roundToDouble()
+        ? abs.toStringAsFixed(0)
+        : abs.toStringAsFixed(2);
+    return str;
+  }
+
+  String _paidViaLabel(String paidVia) {
+    switch (paidVia) {
+      case 'cash':
+        return 'Paid via Cash';
+      case 'wallet':
+        return 'Paid via Wallet';
+      case 'attendance_request':
+        return 'Attendance Request';
+      case 'session_price':
+        return 'Session Price';
+      case '':
+      case 'unknown':
+        return '';
+      default:
+        return paidVia.replaceAll('_', ' ');
+    }
+  }
+
+  IconData _paidViaIcon(String paidVia) {
+    switch (paidVia) {
+      case 'cash':
+        return Icons.payments_rounded;
+      case 'wallet':
+        return Icons.account_balance_wallet_rounded;
+      case 'attendance_request':
+        return Icons.how_to_reg_rounded;
+      case 'session_price':
+        return Icons.receipt_long_rounded;
+      default:
+        return Icons.check_circle_outline_rounded;
+    }
+  }
+
+  void _openAttendanceReceipt(int attendanceId) {
+    context.push(RouteNames.universalReceipt, extra: {
+      'receiptType': 'attendance',
+      'recordId': attendanceId,
+    });
+  }
+
+  // ─────────────────────── Helpers ───────────────────────
+
+  Widget _circleIconButton({
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: AppColors.surface,
+      shape: const CircleBorder(),
+      elevation: 2,
+      shadowColor: AppColors.primary.withValues(alpha: 0.15),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Icon(icon, color: AppColors.primary, size: 20),
+        ),
+      ),
+    );
+  }
+
+  void _onAttendanceTap() {
+    final totalPaidInt = (widget.totalPaid is num)
+        ? (widget.totalPaid as num).toInt()
+        : int.tryParse(widget.totalPaid?.toString() ?? '0') ?? 0;
+    final classFeesInt = (widget.classFees is num)
+        ? (widget.classFees as num).toInt()
+        : int.tryParse(widget.classFees?.toString() ?? '0') ?? 0;
+    context.push(RouteNames.attendanceRequest, extra: {
+      'classId': widget.classId,
+      'subject': widget.subject,
+      'studentId': widget.studentId,
+      'drName': widget.drName,
+      'wallet': _walletBalance,
+      'paymentType': widget.paymentType,
+      'classFees': widget.classFees,
+      'classFeeTotal': classFeesInt,
+      'totalPaid': totalPaidInt,
+      'remaining': widget.remaining,
+      'refundAmount': widget.refundAmount,
+      'noGroups': widget.noGroups,
+      'tempSessionPrice': widget.tempSessionPrice,
+      'appointmentClassGroup': widget.appointmentClassGroup,
+      'appointmentGroupId': widget.appointmentGroupId,
+      'appointmentId': widget.appointmentId,
+      'startTime': widget.startTime,
+      'endTime': widget.endTime,
+      'appointmentRoom': widget.appointmentRoom,
+    });
+  }
+
+  void _onWalletTap() {
+    context.push(RouteNames.walletTransaction, extra: {
+      'classId': widget.classId,
+      'studentId': widget.studentId,
+      'subject': widget.subject,
+      'walletBalance': _walletBalance,
+      'drName': widget.drName,
+    });
+  }
+
+  void _onPayTap() {
+    context.push(RouteNames.paymentRequest, extra: {
+      'classId': widget.classId,
+      'studentId': widget.studentId,
+      'subject': widget.subject,
+      'drName': widget.drName,
+    });
+  }
+
+  void _onRateTap() {
+    context.push(RouteNames.ratingPage, extra: {
+      'classId': widget.classId,
+      'studentId': widget.studentId,
+      'subject': widget.subject,
+      'drName': widget.drName,
+    });
+  }
+}
+
+class _QuickAction {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool highlight;
+
+  const _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.highlight = false,
+  });
 }
 

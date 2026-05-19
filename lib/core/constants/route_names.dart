@@ -14,6 +14,10 @@ class RouteNames {
   static const String attendanceTransaction = '/attendanceTransaction';
   static const String notifications = '/notifications';
   static const String recentActivity = '/recentActivity';
+  static const String walletActivity = '/walletActivity';
+  static const String attendanceActivity = '/attendanceActivity';
+  static const String trackRequests = '/trackRequests';
+  static const String subjectActivityDetail = '/subjectActivityDetail';
   static const String ratingPage = '/ratingPage';
   static const String attendanceRequest = '/attendanceRequest';
   static const String walletRequest = '/walletRequest';

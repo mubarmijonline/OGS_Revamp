@@ -1,4 +1,8 @@
 /// Form validators
+library;
+
+import 'package:flutter/widgets.dart';
+
 class Validators {
   Validators._();
 
@@ -67,6 +71,29 @@ class Validators {
       return 'PIN must be 6 digits';
     }
     return null;
+  }
+
+  /// Reject apostrophes / quote characters — backend builds SQL with
+  /// f-strings, so any quote in a free-text field will break the query.
+  /// Use this in addition to the field's primary validator.
+  static String? noQuotes(String? value, [String fieldName = 'This field']) {
+    if (value == null) return null;
+    if (RegExp(r'''['"`]''').hasMatch(value)) {
+      return "$fieldName cannot contain quotes ( ' \" ` )";
+    }
+    return null;
+  }
+
+  /// Compose multiple validators; returns the first error or null.
+  static FormFieldValidator<String> compose(
+      List<FormFieldValidator<String>> validators) {
+    return (value) {
+      for (final v in validators) {
+        final result = v(value);
+        if (result != null) return result;
+      }
+      return null;
+    };
   }
 
   static String? amount(String? value) {

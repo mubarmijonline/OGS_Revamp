@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -15,6 +16,7 @@ import '../../../core/utils/validators.dart';
 import '../../../core/utils/extensions.dart';
 import '../../../firebase/auth/firebase_auth_manager.dart';
 import '../../../firebase/firestore/collections.dart';
+import '../../../firebase/messaging/push_notification_service.dart';
 import '../../../shared/providers/app_state_provider.dart';
 import '../../../shared/widgets/app_button.dart';
 import '../../../shared/widgets/app_text_field.dart';
@@ -50,12 +52,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   // Always student — parent login removed
   final String _loginAccountType = AppConstants.accountTypeStudent;
 
-  // Register form - Step tracking
-  int _registerStep = 0;
+  // Register form
   final _registerFormKey = GlobalKey<FormState>();
-  final _registerNameCtrl = TextEditingController();
+  int _registerStep = 0;
+  final _registerFirstNameCtrl = TextEditingController();
+  final _registerLastNameCtrl = TextEditingController();
   final _registerMobileCtrl = TextEditingController();
   final _registerPasswordCtrl = TextEditingController();
+  final _registerConfirmPasswordCtrl = TextEditingController();
   final _registerParentMobileCtrl = TextEditingController();
   final _registerEmailCtrl = TextEditingController();
   final _registerSchoolCtrl = TextEditingController();
@@ -67,28 +71,80 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   final _internalUsernameCtrl = TextEditingController();
   final _internalPasswordCtrl = TextEditingController();
 
-  // Educational systems list
-  final List<String> _educationalSystems = [
-    'National',
-    'IGCSE',
-    'American Diploma',
-    'IB',
-    'French',
-    'German',
-    'Azhar',
+  // Educational systems — fetched from /mobile_get_educational_systems on init.
+  // Falls back to a hard-coded list if the request fails so the user can
+  // still complete sign-up offline / on backend outage.
+  static const List<EducationalSystem> _fallbackEducationalSystems = [
+    EducationalSystem(eduId: 0, name: 'National'),
+    EducationalSystem(eduId: 0, name: 'IGCSE'),
+    EducationalSystem(eduId: 0, name: 'American Diploma'),
+    EducationalSystem(eduId: 0, name: 'IB'),
+    EducationalSystem(eduId: 0, name: 'French'),
+    EducationalSystem(eduId: 0, name: 'German'),
+    EducationalSystem(eduId: 0, name: 'Azhar'),
   ];
+  List<EducationalSystem> _educationalSystems =
+      List.of(_fallbackEducationalSystems);
+  bool _loadingEducationalSystems = false;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     _checkAppVersion();
+    _loadEducationalSystems();
+  }
+
+  Future<void> _loadEducationalSystems() async {
+    if (_loadingEducationalSystems) return;
+    setState(() => _loadingEducationalSystems = true);
+    try {
+      final authRepo = ref.read(authRepositoryProvider);
+      final result = await authRepo.getEducationalSystems();
+      if (!mounted) return;
+      if (result.success &&
+          result.data != null &&
+          result.data!.isNotEmpty) {
+        setState(() => _educationalSystems = result.data!);
+      }
+    } catch (e) {
+      debugPrint('[LoginScreen] loadEducationalSystems error: $e');
+    } finally {
+      if (mounted) setState(() => _loadingEducationalSystems = false);
+    }
+  }
+
+  /// Returns true if [remote] is a higher version than [local].
+  /// Segment-wise compare so 1.1.10 > 1.1.9.
+  bool _isVersionHigher(String remote, String local) {
+    final rParts = remote.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final lParts = local.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final len = rParts.length > lParts.length ? rParts.length : lParts.length;
+    for (int i = 0; i < len; i++) {
+      final r = i < rParts.length ? rParts[i] : 0;
+      final l = i < lParts.length ? lParts[i] : 0;
+      if (r > l) return true;
+      if (r < l) return false;
+    }
+    return false;
   }
 
   Future<void> _checkAppVersion() async {
-    final fbVersion = await FirestoreCollections.getAppVersion();
-    if (fbVersion != null) {
+    try {
+      final fbVersion = await FirestoreCollections.getAppVersion();
+      if (fbVersion == null) return;
       ref.read(appStateProvider.notifier).setFireBaseAppVersion(fbVersion);
+      // Force update only if remote > local
+      if (_isVersionHigher(fbVersion, AppConstants.localAppVersion)) {
+        debugPrint(
+          '[LoginScreen] Version gate: local=${AppConstants.localAppVersion}, remote=$fbVersion → force update',
+        );
+        if (mounted) {
+          context.go(RouteNames.forceUpdate);
+        }
+      }
+    } catch (e) {
+      debugPrint('[LoginScreen] version check failed: $e');
     }
   }
 
@@ -97,9 +153,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
     _tabController.dispose();
     _loginMobileCtrl.dispose();
     _loginPasswordCtrl.dispose();
-    _registerNameCtrl.dispose();
+    _registerFirstNameCtrl.dispose();
+    _registerLastNameCtrl.dispose();
     _registerMobileCtrl.dispose();
     _registerPasswordCtrl.dispose();
+    _registerConfirmPasswordCtrl.dispose();
     _registerParentMobileCtrl.dispose();
     _registerEmailCtrl.dispose();
     _registerSchoolCtrl.dispose();
@@ -163,6 +221,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
               accountType: _loginAccountType,
               studentId: _safeInt(data['student_id']) ?? _safeInt(data['id']) ?? 0,
             );
+
+            // Register this device's FCM token under user/{uid}/fcm_tokens
+            // so the backend (get_users_with_phone_numbers) can deliver pushes.
+            unawaited(PushNotificationService.instance.syncFcmTokenToFirestore(
+              uid: user.uid,
+              studentId: _safeInt(data['student_id']) ?? _safeInt(data['id']) ?? 0,
+              mobile: _loginMobileCtrl.text.trim(),
+            ));
           }
         } catch (e) {
           debugPrint('Firebase auth error (non-blocking): $e');
@@ -242,26 +308,22 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
   }
 
   Future<void> _handleRegister() async {
-    // Step 0 & 1: validate current step fields and advance
+    // Validate currently mounted fields (only current step is in the tree)
+    if (!(_registerFormKey.currentState?.validate() ?? false)) return;
+
+    // Step 0 → check mobiles differ when we have the parent mobile,
+    // but actual parent mobile lives in step 2. Just advance.
     if (_registerStep < 2) {
-      if (_registerFormKey.currentState?.validate() ?? false) {
-        // Extra check on step 1: student mobile != parent mobile
-        if (_registerStep == 1) {
-          if (_registerMobileCtrl.text.trim() ==
-              _registerParentMobileCtrl.text.trim()) {
-            _showError('Student and Parent Mobile cannot be the same!');
-            return;
-          }
-        }
-        setState(() => _registerStep++);
-      }
+      setState(() => _registerStep++);
       return;
     }
 
-    // Step 2: final validation before creating account
-    if (!(_registerFormKey.currentState?.validate() ?? false)) return;
-
-    // Educational system is required
+    // Final step — additional cross-field checks
+    if (_registerMobileCtrl.text.trim() ==
+        _registerParentMobileCtrl.text.trim()) {
+      _showError('Student and Parent Mobile cannot be the same!');
+      return;
+    }
     if (_registerEducationalSystem.isEmpty) {
       _showError('Please choose an Educational System');
       return;
@@ -281,18 +343,39 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
       final waResult = await authRepo.sendWaCode(
         mobile: _registerMobileCtrl.text.trim(),
         accountType: AppConstants.accountTypeStudent,
+        email: _registerEmailCtrl.text.trim(),
       );
 
-      debugPrint('[LoginScreen] REGISTER sendWaCode result → success: ${waResult.success}, state: ${waResult.state}');
+      debugPrint('[LoginScreen] REGISTER sendWaCode result → success: ${waResult.success}, state: ${waResult.state}, delivery_method: ${waResult.data?['delivery_method']}');
 
       if (!mounted) return;
 
       if (waResult.success) {
+        final email = _registerEmailCtrl.text.trim();
+        final deliveryMethod =
+            waResult.data?['delivery_method']?.toString() ?? 'whatsapp';
+
+        // Inform the user where the code was actually sent.
+        if (deliveryMethod == 'email') {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'WhatsApp unavailable — verification code was emailed to $email',
+              ),
+              backgroundColor: AppColors.success,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+
         final regData = {
-          'studentName': _registerNameCtrl.text.trim(),
+          'studentName':
+              '${_registerFirstNameCtrl.text.trim()} ${_registerLastNameCtrl.text.trim()}'
+                  .trim(),
           'studentMobile': _registerMobileCtrl.text.trim(),
           'parentMobile': _registerParentMobileCtrl.text.trim(),
-          'studentEmail': _registerEmailCtrl.text.trim(),
+          'studentEmail': email,
           'schoolName': _registerSchoolCtrl.text.trim(),
           'schoolYear': _registerYearCtrl.text.trim(),
           'educationalSystem': _registerEducationalSystem,
@@ -304,6 +387,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           'mobile': _registerMobileCtrl.text.trim(),
           'accountType': AppConstants.accountTypeStudent,
           'registrationData': regData,
+          'email': email,
+          'deliveryMethod': deliveryMethod,
         });
       } else {
         final msg = waResult.state ?? waResult.message ?? '';
@@ -602,54 +687,91 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-              // Student registration: multi-step
-              // Step indicator
-              _buildStepIndicator(),
-              const SizedBox(height: 20),
+            const SizedBox(height: 8),
+            // Step indicator
+            _buildStepIndicator(),
+            const SizedBox(height: 20),
 
-              // Step content
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 300),
-                transitionBuilder: (child, animation) =>
-                    FadeTransition(opacity: animation, child: child),
-                layoutBuilder: (currentChild, previousChildren) =>
-                    currentChild ?? const SizedBox.shrink(),
-                child: _buildRegisterStepContent(),
-              ),
+            Text(
+              _registerStepTitle(_registerStep),
+              style: AppTextStyles.titleMedium,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _registerStepSubtitle(_registerStep),
+              style: AppTextStyles.bodySmall
+                  .copyWith(color: AppColors.textSecondary),
+            ),
+            const SizedBox(height: 16),
 
-              const SizedBox(height: 24),
+            // Step content
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 300),
+              transitionBuilder: (child, animation) =>
+                  FadeTransition(opacity: animation, child: child),
+              layoutBuilder: (currentChild, previousChildren) =>
+                  currentChild ?? const SizedBox.shrink(),
+              child: _buildRegisterStepContent(),
+            ),
 
-              // Navigation buttons
-              Row(
-                children: [
-                  if (_registerStep > 0)
-                    Expanded(
-                      child: AppButton(
-                        label: 'Back',
-                        variant: AppButtonVariant.secondary,
-                        onPressed: () =>
-                            setState(() => _registerStep--),
-                      ),
-                    ),
-                  if (_registerStep > 0) const SizedBox(width: 12),
+            const SizedBox(height: 24),
+
+            // Navigation buttons
+            Row(
+              children: [
+                if (_registerStep > 0)
                   Expanded(
                     child: AppButton(
-                      label: _registerStep < 2 ? 'Continue' : 'Create Account',
-                      onPressed: _handleRegister,
-                      isLoading: _isLoading && _registerStep == 2,
-                      icon: _registerStep < 2
-                          ? Icons.arrow_forward_rounded
-                          : Icons.person_add_rounded,
+                      label: 'Back',
+                      variant: AppButtonVariant.secondary,
+                      onPressed: () => setState(() => _registerStep--),
                     ),
                   ),
-                ],
-              ),
+                if (_registerStep > 0) const SizedBox(width: 12),
+                Expanded(
+                  child: AppButton(
+                    label: _registerStep < 2 ? 'Continue' : 'Create Account',
+                    onPressed: _handleRegister,
+                    isLoading: _isLoading && _registerStep == 2,
+                    icon: _registerStep < 2
+                        ? Icons.arrow_forward_rounded
+                        : Icons.person_add_rounded,
+                  ),
+                ),
+              ],
+            ),
 
             const SizedBox(height: 32),
-          ],
+          ]
+              .animate(interval: 30.ms)
+              .fadeIn(duration: 250.ms),
         ),
       ),
     );
+  }
+
+  String _registerStepTitle(int step) {
+    switch (step) {
+      case 0:
+        return 'Personal Info';
+      case 1:
+        return 'Account Security';
+      case 2:
+      default:
+        return 'Contact & Education';
+    }
+  }
+
+  String _registerStepSubtitle(int step) {
+    switch (step) {
+      case 0:
+        return 'Enter your name and mobile number';
+      case 1:
+        return 'Choose a password to secure your account';
+      case 2:
+      default:
+        return 'Parent, email and school details';
+    }
   }
 
   Widget _buildStepIndicator() {
@@ -677,39 +799,37 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           key: const ValueKey(0),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Personal Info', style: AppTextStyles.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              'Enter your basic information',
-              style: AppTextStyles.bodySmall
-                  .copyWith(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 16),
             AppTextField(
-              label: 'Full Name',
-              controller: _registerNameCtrl,
-              validator: Validators.name,
+              label: 'First Name',
+              controller: _registerFirstNameCtrl,
+              validator: Validators.compose([
+                Validators.name,
+                (v) => Validators.noQuotes(v, 'First Name'),
+              ]),
               prefixIcon: const Icon(Icons.person_rounded, size: 20),
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 14),
             AppTextField(
-              label: 'Mobile Number',
+              label: 'Last Name',
+              controller: _registerLastNameCtrl,
+              validator: Validators.compose([
+                Validators.name,
+                (v) => Validators.noQuotes(v, 'Last Name'),
+              ]),
+              prefixIcon: const Icon(Icons.person_outline_rounded, size: 20),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 14),
+            AppTextField(
+              label: 'Student Mobile',
               hint: '01XXXXXXXXX',
               controller: _registerMobileCtrl,
               keyboardType: TextInputType.number,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
               validator: Validators.mobile,
-              prefixIcon: const Icon(Icons.phone_android_rounded, size: 20),
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 14),
-            AppTextField(
-              label: 'Password',
-              controller: _registerPasswordCtrl,
-              obscureText: true,
-              validator: Validators.password,
-              prefixIcon: const Icon(Icons.lock_rounded, size: 20),
+              prefixIcon:
+                  const Icon(Icons.phone_android_rounded, size: 20),
               textInputAction: TextInputAction.done,
             ),
           ],
@@ -720,14 +840,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           key: const ValueKey(1),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Contact Details', style: AppTextStyles.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              'Add parent and email information',
-              style: AppTextStyles.bodySmall
-                  .copyWith(color: AppColors.textSecondary),
+            AppTextField(
+              label: 'Password',
+              controller: _registerPasswordCtrl,
+              obscureText: true,
+              validator: Validators.password,
+              prefixIcon: const Icon(Icons.lock_rounded, size: 20),
+              textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
+            AppTextField(
+              label: 'Confirm Password',
+              controller: _registerConfirmPasswordCtrl,
+              obscureText: true,
+              validator: (value) =>
+                  Validators.confirmPassword(value, _registerPasswordCtrl.text),
+              prefixIcon:
+                  const Icon(Icons.lock_outline_rounded, size: 20),
+              textInputAction: TextInputAction.done,
+            ),
+          ],
+        );
+
+      case 2:
+      default:
+        return Column(
+          key: const ValueKey(2),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             AppTextField(
               label: 'Parent Mobile',
               hint: '01XXXXXXXXX',
@@ -741,85 +881,124 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
             ),
             const SizedBox(height: 14),
             AppTextField(
-              label: 'Email',
+              label: 'Student Email',
               controller: _registerEmailCtrl,
               keyboardType: TextInputType.emailAddress,
-              validator: Validators.email,
+              validator: Validators.compose([
+                Validators.email,
+                (v) => Validators.noQuotes(v, 'Email'),
+              ]),
               prefixIcon: const Icon(Icons.email_rounded, size: 20),
-              textInputAction: TextInputAction.done,
+              textInputAction: TextInputAction.next,
             ),
-          ],
-        );
-
-      case 2:
-        return Column(
-          key: const ValueKey(2),
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Education Info', style: AppTextStyles.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              'Select your educational system',
-              style: AppTextStyles.bodySmall
-                  .copyWith(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             AppTextField(
-              label: 'School',
+              label: 'School Name',
               controller: _registerSchoolCtrl,
+              validator: Validators.compose([
+                (v) => (v == null || v.trim().isEmpty)
+                    ? 'School Name is required'
+                    : null,
+                (v) => Validators.noQuotes(v, 'School Name'),
+              ]),
               prefixIcon: const Icon(Icons.school_rounded, size: 20),
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 14),
             AppTextField(
-              label: 'Year / Grade',
+              label: 'School Year',
               controller: _registerYearCtrl,
-              prefixIcon: const Icon(Icons.calendar_today_rounded, size: 20),
-              textInputAction: TextInputAction.done,
+              validator: Validators.compose([
+                (v) => (v == null || v.trim().isEmpty)
+                    ? 'School Year is required'
+                    : null,
+                (v) => Validators.noQuotes(v, 'School Year'),
+              ]),
+              prefixIcon:
+                  const Icon(Icons.calendar_today_rounded, size: 20),
+              textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 14),
-            Text('Educational System', style: AppTextStyles.labelLarge),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _educationalSystems.map((system) {
-                final isSelected = _registerEducationalSystem == system;
-                return GestureDetector(
-                  onTap: () =>
-                      setState(() => _registerEducationalSystem = system),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? AppColors.primary
-                          : AppColors.background,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color:
-                            isSelected ? AppColors.primary : AppColors.divider,
-                      ),
-                    ),
-                    child: Text(
-                      system,
-                      style: AppTextStyles.labelMedium.copyWith(
-                        color: isSelected
-                            ? AppColors.textOnPrimary
-                            : AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
+            const SizedBox(height: 18),
+            _buildEducationalSystemBlocks(),
           ],
         );
-
-      default:
-        return const SizedBox.shrink();
     }
+  }
+
+  Widget _buildEducationalSystemBlocks() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.cast_for_education_rounded,
+                size: 18, color: AppColors.textSecondary),
+            const SizedBox(width: 8),
+            Text('Educational System', style: AppTextStyles.labelLarge),
+            if (_loadingEducationalSystems) ...[
+              const SizedBox(width: 8),
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Select one of the following',
+          style: AppTextStyles.bodySmall
+              .copyWith(color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: _educationalSystems.map((system) {
+            final isSelected = _registerEducationalSystem == system.name;
+            return GestureDetector(
+              onTap: () => setState(
+                  () => _registerEducationalSystem = system.name),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 10),
+                decoration: BoxDecoration(
+                  color:
+                      isSelected ? AppColors.primary : AppColors.background,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isSelected
+                        ? AppColors.primary
+                        : AppColors.divider,
+                  ),
+                  boxShadow: isSelected
+                      ? [
+                          BoxShadow(
+                            color: AppColors.primary.withValues(alpha: 0.25),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Text(
+                  system.name,
+                  style: AppTextStyles.labelMedium.copyWith(
+                    color: isSelected
+                        ? AppColors.textOnPrimary
+                        : AppColors.textPrimary,
+                    fontWeight:
+                        isSelected ? FontWeight.w700 : FontWeight.w500,
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
   }
 
   Widget _buildInternalTab() {

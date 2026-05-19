@@ -442,18 +442,35 @@ class _AttendanceRequestScreenState
       }
 
       // 2. Check confirmed attendance history for the same class + group
+      //    ONLY for today's date — past attendance for the same group must
+      //    not block a new session on a different day.
       final historyResult = await classesRepo.getAttendanceHistory(
         studentId: widget.studentId,
         classId: widget.classId,
       );
       if (historyResult.success && historyResult.data != null) {
+        final now = DateTime.now();
         for (final record in historyResult.data!) {
           final recordGroup = record['class_group']?.toString() ?? '';
-          if (recordGroup.isNotEmpty &&
-              recordGroup.toLowerCase() == (_selectedGroup ?? '').toLowerCase()) {
+          if (recordGroup.isEmpty ||
+              recordGroup.toLowerCase() != (_selectedGroup ?? '').toLowerCase()) {
+            continue;
+          }
+          final rawDate = (record['added_date2'] ??
+                  record['date'] ??
+                  record['added_date'] ??
+                  '')
+              .toString()
+              .trim();
+          final recordDate = _parseHistoryDate(rawDate);
+          if (recordDate == null) continue;
+          final sameDay = recordDate.year == now.year &&
+              recordDate.month == now.month &&
+              recordDate.day == now.day;
+          if (sameDay) {
             if (mounted) setState(() => _isLoading = false);
             _showSnackBar(
-              'You already have confirmed attendance for this class and group ($_selectedGroup).',
+              'You already have confirmed attendance for this class and group ($_selectedGroup) today.',
             );
             return;
           }
@@ -531,6 +548,32 @@ class _AttendanceRequestScreenState
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  /// Parse an attendance-history date string into a [DateTime].
+  ///
+  /// The backend has historically used several formats for this field
+  /// (`added_date2`, `date`, `added_date`), so try the known formats and fall
+  /// back to [DateTime.tryParse] for ISO-like strings. Returns `null` when the
+  /// value can't be parsed.
+  DateTime? _parseHistoryDate(String raw) {
+    if (raw.isEmpty) return null;
+    const formats = <String>[
+      'MMM d, yyyy',        // "Feb 24, 2025"
+      'MMM dd, yyyy',       // "Feb 04, 2025"
+      'd MMM yyyy',         // "24 Feb 2025"
+      'dd MMM yyyy',        // "04 Feb 2025"
+      'dd/MM/yyyy',         // "24/02/2025"
+      'yyyy-MM-dd',         // "2025-02-24"
+      'yyyy-MM-dd HH:mm',   // "2025-02-24 13:05"
+      'dd MMM yyyy hh:mm a',// "24 Feb 2025 01:05 PM"
+    ];
+    for (final f in formats) {
+      try {
+        return DateFormat(f).parseStrict(raw);
+      } catch (_) {/* try next */}
+    }
+    return DateTime.tryParse(raw);
   }
 
   /// Convert OCR date "dd MMM yyyy hh:mm a" → "yyyy-MM-dd HH:mm"

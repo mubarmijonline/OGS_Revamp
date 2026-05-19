@@ -3,10 +3,10 @@ class AppConstants {
   AppConstants._();
 
   static const String applicationCode = '51';
-  static const String localAppVersion = '1.1.8';
+  static const String localAppVersion = '1.2.15';
   static const String appName = 'ogscenter';
-  static const String appVersion = '1.1.8';
-  static const int appBuildNumber = 2;
+  static const String appVersion = '1.2.15';
+  static const int appBuildNumber = 22;
 
   /// Deep link scheme
   static const String deepLinkScheme = 'ogscenter';

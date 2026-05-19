@@ -17,6 +17,27 @@ class ApiConstants {
       '/mobile_delete_student_account?postman';
   static const String forgotPassword = '/forgot_password_mobile?postman';
 
+  /// Public mobile endpoint that returns the list of educational systems
+  /// available for the student sign-up dropdown. No admin session required.
+  /// Response: {state: success, data: [{edu_id, educational_system}, ...]}
+  static const String getEducationalSystems =
+      '/mobile_get_educational_systems?postman';
+
+  /// Server-side endpoint that overwrites the Firebase Auth user's password
+  /// to match the OGS backend password (Admin SDK). Used by the client when
+  /// Firebase signIn fails because the two systems are out of sync (e.g.
+  /// after a password reset that didn't propagate). Body: {mobile, password}.
+  static const String syncFirebasePassword =
+      '/sync_firebase_password?postman';
+
+  /// Server-side endpoint that mints a Firebase Auth custom token for the
+  /// caller, identified by the OGS session cookie (no password required).
+  /// Used by the client at app start / auto-login when there is no live
+  /// Firebase session, so the FCM token can still be written to Firestore.
+  /// Body: {mobile}.  Returns: {state: success, custom_token: "..."}.
+  static const String firebaseCustomToken =
+      '/firebase_custom_token?postman';
+
   // Home endpoints
   static const String registeredClasses = '/mobile_registered_class?postman';
   static const String attendanceRegisteredClasses =

@@ -362,7 +362,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          'OGS Center v1.1.8',
+                          'OGS Center v${AppConstants.localAppVersion}',
                           style: AppTextStyles.labelSmall.copyWith(
                             color: AppColors.textHint,
                             letterSpacing: 0.5,

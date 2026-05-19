@@ -1265,12 +1265,9 @@ class _ConfirmAttendancePageState
     final classInfo = data['class_info'] as Map<String, dynamic>? ?? {};
     final registration = data['registration'] as Map<String, dynamic>? ?? {};
     final financial = data['financial'] as Map<String, dynamic>? ?? {};
-    final paymentMethod = data['payment_method'] as Map<String, dynamic>? ?? {};
     final priceBreakdown = data['price_breakdown'] as Map<String, dynamic>? ?? {};
     final appointment = data['appointment'] as Map<String, dynamic>?;
     final today = data['today'] as Map<String, dynamic>? ?? {};
-    final attendanceHistory = data['attendance_history'] as List? ?? [];
-    final financeEntries = data['finance_entries'] as List? ?? [];
 
     final attendanceStatus = appointment?['attendance_status']?.toString();
     final attendanceCount = data['attendance_count'];
@@ -1329,9 +1326,6 @@ class _ConfirmAttendancePageState
               _infoRow('Name', student['student_name']?.toString() ?? '—'),
               _infoRow('Student ID', student['student_id']?.toString() ?? '—'),
               _infoRow('Mobile', student['student_mobile']?.toString() ?? '—'),
-              _infoRow('Parent Mobile', student['parent_mobile']?.toString() ?? '—'),
-              _infoRow('School', student['school']?.toString() ?? '—'),
-              _infoRow('Email', student['student_email']?.toString() ?? '—'),
             ],
           ),
           const SizedBox(height: 16),
@@ -1342,14 +1336,36 @@ class _ConfirmAttendancePageState
             title: 'Class Information',
             color: const Color(0xFF2196F3),
             children: [
-              _infoRow('Subject', classInfo['display_name']?.toString() ?? classInfo['name_subject']?.toString() ?? '—'),
-              _infoRow('Instructor', classInfo['instructor_name']?.toString() ?? classInfo['dr_name']?.toString() ?? '—'),
-              _infoRow('Class Group', registration['class_group']?.toString() ?? request['class_group']?.toString() ?? '—'),
-              _infoRow('Educational System', classInfo['educational_system']?.toString() ?? '—'),
-              _infoRow('Payment Type', financial['payment_type']?.toString() ?? classInfo['payment_type']?.toString() ?? '—'),
-              _infoRow('Course Fees', '${classInfo['budget'] ?? '—'} EGP'),
+              _infoRow(
+                  'Subject',
+                  classInfo['display_name']?.toString() ??
+                      classInfo['name_subject']?.toString() ??
+                      '—'),
+              _infoRow(
+                  'Instructor',
+                  classInfo['instructor_name']?.toString() ??
+                      classInfo['dr_name']?.toString() ??
+                      '—'),
+              _infoRow(
+                  'Class ID',
+                  (classInfo['class_id'] ??
+                          registration['class_id'] ??
+                          request['class_id'] ??
+                          '—')
+                      .toString()),
+              _infoRow(
+                  'Group',
+                  registration['class_group']?.toString() ??
+                      request['class_group']?.toString() ??
+                      appointment?['class_group']?.toString() ??
+                      '—'),
               if (attendanceCount != null)
                 _infoRow('Attendance Count', '$attendanceCount'),
+              _infoRow(
+                  'Room',
+                  appointment?['room']?.toString() ??
+                      classInfo['room']?.toString() ??
+                      '—'),
             ],
           ),
           const SizedBox(height: 16),
@@ -1361,90 +1377,17 @@ class _ConfirmAttendancePageState
             color: const Color(0xFF9C27B0),
             children: [
               _infoRow('Request ID', attendanceRequestId),
-              _infoRow('Request Date', request['request_date']?.toString() ?? '—'),
-              _infoRow('Money Paid', '${request['money_paid'] ?? financial['this_request_payment'] ?? 0} EGP'),
-              _infoRow('Added By', request['added_by']?.toString() ?? '—'),
-              if (request['approved_by']?.toString().isNotEmpty == true)
-                _infoRow('Approved By', request['approved_by'].toString()),
-              if (request['approved_date']?.toString().isNotEmpty == true)
-                _infoRow('Approved Date', request['approved_date'].toString()),
+              _infoRow('Request Date',
+                  _formatReadableDate(request['request_date']?.toString())),
               if (request['notes']?.toString().isNotEmpty == true)
-                _infoRow('Notes', request['notes'].toString()),
+                _notesBlock(request['notes'].toString()),
             ],
           ),
           const SizedBox(height: 16),
 
-          // Financial Information
-          _buildSectionCard(
-            icon: Icons.account_balance_wallet_rounded,
-            title: 'Financial Summary',
-            color: AppColors.accent,
-            children: [
-              _financialRow('Class Fees', '${financial['class_fees'] ?? 0} EGP'),
-              const SizedBox(height: 4),
-              _financialRow('Total Paid', '${financial['total_paid'] ?? 0} EGP'),
-              const SizedBox(height: 4),
-              if ((financial['refund_amount'] ?? 0) != 0) ...[
-                _financialRow('Refund', '${financial['refund_amount'] ?? 0} EGP'),
-                const SizedBox(height: 4),
-              ],
-              _financialRow('Remaining', '${financial['remaining'] ?? 0} EGP'),
-              const Divider(height: 16),
-              _financialRow('Wallet Balance', '${financial['wallet_balance'] ?? 0} EGP'),
-              const SizedBox(height: 4),
-              _financialRow('This Request', '${financial['this_request_payment'] ?? 0} EGP'),
-            ],
-          ),
+          // Financial Information — branches on payment type
+          _buildFinanceCard(financial, priceBreakdown, request),
           const SizedBox(height: 16),
-
-          // Price Breakdown (session-based detail)
-          if (priceBreakdown.isNotEmpty) ...[
-            _buildSectionCard(
-              icon: Icons.calculate_rounded,
-              title: 'Price Breakdown',
-              color: const Color(0xFF00897B),
-              children: [
-                if ((priceBreakdown['session_count'] ?? 0) > 0) ...[
-                  _financialRow('Session Price', '${priceBreakdown['session_price'] ?? 0} EGP'),
-                  const SizedBox(height: 4),
-                  _financialRow('Session Count', '${priceBreakdown['session_count'] ?? 0}'),
-                  const SizedBox(height: 4),
-                  _financialRow('Session Total', '${priceBreakdown['session_total'] ?? 0} EGP'),
-                  const SizedBox(height: 4),
-                ],
-                if ((priceBreakdown['mock_count'] ?? 0) > 0) ...[
-                  _financialRow('Mock Price', '${priceBreakdown['mock_price'] ?? 0} EGP'),
-                  const SizedBox(height: 4),
-                  _financialRow('Mock Count', '${priceBreakdown['mock_count'] ?? 0}'),
-                  const SizedBox(height: 4),
-                  _financialRow('Mock Total', '${priceBreakdown['mock_total'] ?? 0} EGP'),
-                  const SizedBox(height: 4),
-                ],
-                if ((priceBreakdown['record_count'] ?? 0) > 0) ...[
-                  _financialRow('Record Price', '${priceBreakdown['record_price'] ?? 0} EGP'),
-                  const SizedBox(height: 4),
-                  _financialRow('Record Count', '${priceBreakdown['record_count'] ?? 0}'),
-                  const SizedBox(height: 4),
-                  _financialRow('Record Total', '${priceBreakdown['record_total'] ?? 0} EGP'),
-                ],
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Payment Method
-          if (paymentMethod.isNotEmpty)
-            _buildSectionCard(
-              icon: Icons.payment_rounded,
-              title: 'Payment Method',
-              color: const Color(0xFF5C6BC0),
-              children: [
-                _infoRow('Method', paymentMethod['payment_name']?.toString() ?? '—'),
-                _infoRow('Type', paymentMethod['payment_type']?.toString() ?? '—'),
-                _infoRow('Currency', paymentMethod['currency']?.toString() ?? 'EGP'),
-              ],
-            ),
-          if (paymentMethod.isNotEmpty) const SizedBox(height: 16),
 
           // Appointment Card
           if (appointment != null) ...[
@@ -1457,94 +1400,18 @@ class _ConfirmAttendancePageState
                       ? AppColors.accent
                       : AppColors.error,
               children: [
-                _infoRow('Date', appointment['appointment_date']?.toString() ?? '—'),
-                _infoRow('Time', '${appointment['start_time'] ?? '—'} – ${appointment['end_time'] ?? '—'}'),
+                _infoRow(
+                    'Date',
+                    _formatReadableDate(
+                        appointment['appointment_date']?.toString(),
+                        includeTimezone: true)),
+                _infoRow('Time',
+                    '${appointment['start_time'] ?? '—'} – ${appointment['end_time'] ?? '—'}'),
                 _infoRow('Room', appointment['room']?.toString() ?? '—'),
                 _infoRow('Group', appointment['class_group']?.toString() ?? '—'),
                 _infoRow('Status', attendanceStatus ?? '—'),
                 if (appointment['temp_session_price'] != null)
                   _infoRow('Temp Price', '${appointment['temp_session_price']} EGP'),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Finance Entries
-          if (financeEntries.isNotEmpty) ...[
-            _buildSectionCard(
-              icon: Icons.account_balance_rounded,
-              title: 'Finance Entries',
-              color: const Color(0xFF6D4C41),
-              children: [
-                for (final entry in financeEntries) ...[
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        (entry as Map)['finance_approval_flag'] == true
-                            ? Icons.check_circle_outline
-                            : Icons.pending_outlined,
-                        size: 16,
-                        color: entry['finance_approval_flag'] == true
-                            ? AppColors.success
-                            : AppColors.warning,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              entry['title']?.toString() ?? '—',
-                              style: AppTextStyles.bodySmall.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${entry['plus'] ?? 0} EGP in • ${entry['minus'] ?? 0} EGP out  —  ${entry['payment_method'] ?? ''} (${entry['approval_status'] ?? ''})',
-                              style: AppTextStyles.labelSmall.copyWith(color: AppColors.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-
-          // Attendance History (last few)
-          if (attendanceHistory.isNotEmpty) ...[
-            _buildSectionCard(
-              icon: Icons.history_rounded,
-              title: 'Recent Attendance (${attendanceHistory.length})',
-              color: const Color(0xFF546E7A),
-              children: [
-                for (final h in attendanceHistory.take(5)) ...[
-                  Row(
-                    children: [
-                      Icon(
-                        (h as Map)['confirmed'] == 1 ? Icons.check_circle : Icons.radio_button_unchecked,
-                        size: 14,
-                        color: h['confirmed'] == 1 ? AppColors.success : AppColors.textSecondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${h['date'] ?? '—'}  ${h['time'] ?? ''}',
-                          style: AppTextStyles.bodySmall,
-                        ),
-                      ),
-                      Text(
-                        '${h['actual_money_paid'] ?? 0} EGP',
-                        style: AppTextStyles.labelSmall.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                ],
               ],
             ),
             const SizedBox(height: 16),
@@ -1725,6 +1592,186 @@ class _ConfirmAttendancePageState
         ],
       ),
     );
+  }
+
+  // ── Finance card: branches on payment_type ──
+  Widget _buildFinanceCard(
+      Map<String, dynamic> financial,
+      Map<String, dynamic> priceBreakdown,
+      Map<String, dynamic> request) {
+    final paymentType =
+        (financial['payment_type'] ?? request['payment_type'] ?? '')
+            .toString()
+            .toLowerCase();
+    final isSession = paymentType == 'session';
+
+    num n(dynamic v) {
+      if (v == null) return 0;
+      if (v is num) return v;
+      return num.tryParse(v.toString()) ?? 0;
+    }
+
+    final totalMoneyPaid = n(financial['total_paid']) > 0
+        ? n(financial['total_paid'])
+        : n(request['money_paid']) > 0
+            ? n(request['money_paid'])
+            : n(financial['this_request_payment']);
+
+    if (isSession) {
+      final sessionPrice = n(priceBreakdown['session_price']) > 0
+          ? n(priceBreakdown['session_price'])
+          : n(financial['session_price']);
+      final walletBefore = n(financial['wallet_balance_before']) > 0
+          ? n(financial['wallet_balance_before'])
+          : n(financial['wallet_balance']);
+      final walletAfter = financial['wallet_balance_after'] != null
+          ? n(financial['wallet_balance_after'])
+          : (walletBefore - n(financial['this_request_payment']));
+
+      return _buildSectionCard(
+        icon: Icons.account_balance_wallet_rounded,
+        title: 'Finance — Session Payment',
+        color: AppColors.accent,
+        children: [
+          _financialRow('Total Money Paid', '$totalMoneyPaid EGP'),
+          const SizedBox(height: 4),
+          _financialRow('Session Price', '$sessionPrice EGP'),
+          const Divider(height: 16),
+          _financialRow('Wallet Before', '$walletBefore EGP'),
+          const SizedBox(height: 4),
+          _financialRow('Wallet After', '$walletAfter EGP'),
+        ],
+      );
+    }
+
+    // Class payment
+    final remaining = n(financial['remaining']);
+    final totalRefund = n(financial['total_refund']) > 0
+        ? n(financial['total_refund'])
+        : n(financial['refund_amount']);
+    final remainingColor = remaining > 0
+        ? AppColors.warning
+        : remaining < 0
+            ? AppColors.error
+            : AppColors.success;
+
+    return _buildSectionCard(
+      icon: Icons.account_balance_wallet_rounded,
+      title: 'Finance — Class Payment',
+      color: AppColors.accent,
+      children: [
+        _financialRow('Total Money Paid', '$totalMoneyPaid EGP'),
+        const SizedBox(height: 4),
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: remainingColor.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Remaining',
+                  style: AppTextStyles.bodyMedium.copyWith(
+                      fontWeight: FontWeight.w600, color: remainingColor)),
+              Text('$remaining EGP',
+                  style: AppTextStyles.titleSmall.copyWith(
+                      fontWeight: FontWeight.w800, color: remainingColor)),
+            ],
+          ),
+        ),
+        _financialRow('Total Refund', '$totalRefund EGP'),
+      ],
+    );
+  }
+
+  // ── Highlighted notes block ──
+  Widget _notesBlock(String notes) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+              color: AppColors.warning.withValues(alpha: 0.35), width: 1),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.sticky_note_2_rounded,
+                color: AppColors.warning, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Notes',
+                      style: AppTextStyles.labelSmall.copyWith(
+                          color: AppColors.warning,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.5)),
+                  const SizedBox(height: 4),
+                  Text(notes,
+                      style: AppTextStyles.bodyMedium.copyWith(
+                          color: AppColors.textPrimary,
+                          fontWeight: FontWeight.w500,
+                          height: 1.35)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Readable date helper ──
+  // Parses ISO-ish or "YYYY-MM-DD HH:MM:SS" date strings to a readable form
+  // like "Sat, 17 May 2026 · 04:30 PM (GMT+3 Africa/Cairo)".
+  String _formatReadableDate(String? raw, {bool includeTimezone = false}) {
+    if (raw == null || raw.isEmpty || raw == 'null') return '—';
+    DateTime? dt;
+    try {
+      dt = DateTime.tryParse(raw.replaceAll(' ', 'T'));
+    } catch (_) {}
+    if (dt == null) return raw;
+
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    final local = dt.toLocal();
+    final wd = weekdays[local.weekday - 1];
+    final mn = months[local.month - 1];
+    final day = local.day.toString().padLeft(2, '0');
+    final year = local.year.toString();
+
+    var hour = local.hour;
+    final period = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+    final time =
+        '${hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')} $period';
+
+    final base = '$wd, $day $mn $year · $time';
+    if (!includeTimezone) return base;
+
+    // Build GMT offset like GMT+3.
+    final offset = local.timeZoneOffset;
+    final sign = offset.isNegative ? '-' : '+';
+    final h = offset.inHours.abs();
+    final m = offset.inMinutes.abs() % 60;
+    final gmt =
+        m == 0 ? 'GMT$sign$h' : 'GMT$sign$h:${m.toString().padLeft(2, '0')}';
+    final tz = local.timeZoneName;
+    return '$base ($gmt $tz)';
   }
 }
 

@@ -4,8 +4,10 @@ import 'dart:typed_data';
 
 import 'package:barcode_widget/barcode_widget.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dio/dio.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
@@ -15,6 +17,7 @@ import 'package:screenshot/screenshot.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/constants/route_names.dart';
+import '../../../core/network/dio_client.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../firebase/firestore/collections.dart';
@@ -78,21 +81,19 @@ class _UniversalReceiptScreenState
 
     // Start listening for confirmation if this is an attendance_request
     // that's not yet finalised (pending OR pending confirmation).
+    // NOTE: Do NOT auto-celebrate when opening an already-confirmed receipt;
+    // the celebration is reserved for the moment a real-time confirmation
+    // arrives while this screen is open.
     if (_data != null && widget.receiptType == 'attendance_request') {
       final status = (_data?['status'] ?? '').toString().toLowerCase();
       final isFinal = status == 'rejected' ||
           status == 'approved - attendance deleted' ||
           status == 'cancelled' ||
-          status == 'canceled';
-      final isAlreadyConfirmed = status == 'confirmed' ||
+          status == 'canceled' ||
+          status == 'confirmed' ||
           status == 'accepted' ||
           status == 'approved';
-      if (isAlreadyConfirmed) {
-        // Opened a card that was already approved/confirmed — celebrate now
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _triggerConfirmation();
-        });
-      } else if (!isFinal) {
+      if (!isFinal) {
         _startConfirmationListeners();
         _startStatusPolling();
       }
@@ -480,9 +481,13 @@ class _UniversalReceiptScreenState
     String status,
     Color statusColor,
   ) {
+    final hasQr = qrData.isNotEmpty;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+      padding: EdgeInsets.symmetric(
+        vertical: hasQr ? 18 : 14,
+        horizontal: 16,
+      ),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
@@ -493,37 +498,42 @@ class _UniversalReceiptScreenState
         boxShadow: [
           BoxShadow(
             color: AppColors.primary.withValues(alpha: 0.25),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
       child: Column(
         children: [
+          // Receipt type label
+          _buildReceiptTypeChip(),
+
           // QR Code
-          if (qrData.isNotEmpty)
+          if (hasQr) ...[
+            const SizedBox(height: 12),
             Container(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: BarcodeWidget(
                 barcode: Barcode.qrCode(),
                 data: qrData,
-                width: 130,
-                height: 130,
+                width: 110,
+                height: 110,
                 color: AppColors.primary,
               ),
             ),
+          ],
 
           if (receiptId.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            SizedBox(height: hasQr ? 10 : 8),
             Text(
               receiptId,
               style: AppTextStyles.titleLarge.copyWith(
                 color: Colors.white,
-                fontSize: 18,
+                fontSize: 17,
                 fontWeight: FontWeight.w700,
               ),
             ),
@@ -531,9 +541,10 @@ class _UniversalReceiptScreenState
 
           // Status badge
           if (status.isNotEmpty) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
                 color: statusColor.withValues(alpha: 0.2),
                 borderRadius: BorderRadius.circular(20),
@@ -546,19 +557,19 @@ class _UniversalReceiptScreenState
                 style: AppTextStyles.bodySmall.copyWith(
                   color: Colors.white,
                   fontWeight: FontWeight.w600,
-                  fontSize: 12,
+                  fontSize: 11.5,
                 ),
               ),
             ),
           ],
 
           if (dateDisplay.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             Text(
               dateDisplay,
               style: AppTextStyles.bodySmall.copyWith(
                 color: Colors.white.withValues(alpha: 0.7),
-                fontSize: 13,
+                fontSize: 12,
               ),
             ),
           ],
@@ -641,20 +652,20 @@ class _UniversalReceiptScreenState
             // ── Payment section ──
             ..._buildPaymentSection(currency),
 
-            // ── Class payment info (course fees) ──
-            ..._buildClassPaymentInfo(currency),
-
-            // ── Price breakdown ──
+            // ── Class breakdown (fees / paid / remaining) ──
             ..._buildPriceBreakdown(currency),
 
             // ── Wallet info ──
             ..._buildWalletInfo(currency),
 
-            // ── Finance entries ──
-            ..._buildFinanceEntries(currency),
-
             // ── Common info rows ──
             ..._buildInfoRows(),
+
+            // ── InstaPay proof (reference + image button) ──
+            ..._buildInstapayBlock(),
+
+            // ── Rejection reason (if rejected) ──
+            ..._buildRejectionReason(),
           ],
         ),
       ),
@@ -667,6 +678,34 @@ class _UniversalReceiptScreenState
     final type = _str('receipt_type');
     final widgets = <Widget>[];
 
+    // Friendly receipt-type label (mirrors the chip in the QR card).
+    String receiptTypeLabel;
+    switch (type) {
+      case 'attendance_request':
+        receiptTypeLabel = 'Attendance Request';
+      case 'attendance':
+        receiptTypeLabel = 'Attendance';
+      case 'wallet_request':
+        receiptTypeLabel = 'Wallet Request';
+      case 'payment_request':
+        receiptTypeLabel = 'Payment Request';
+      case 'wallet':
+        final source = _str('source').toLowerCase();
+        final plus = _num('plus');
+        final minus = _num('minus');
+        if (source.contains('attendance')) {
+          receiptTypeLabel = 'Wallet · Attendance';
+        } else if (plus > 0 && minus == 0) {
+          receiptTypeLabel = 'Add Money';
+        } else if (minus > 0 && plus == 0) {
+          receiptTypeLabel = 'Wallet Deduction';
+        } else {
+          receiptTypeLabel = 'Wallet';
+        }
+      default:
+        receiptTypeLabel = 'Receipt';
+    }
+
     switch (type) {
       case 'attendance_request':
         final moneyPaid = _num('money_paid');
@@ -674,9 +713,9 @@ class _UniversalReceiptScreenState
         if (moneyPaid > 0) {
           widgets.add(_detailRow('Money Paid', '$moneyPaid $currency'));
         }
-        if (paymentMethod.isNotEmpty) {
-          widgets.add(_detailRow('Payment Method', paymentMethod));
-        }
+        widgets.add(_detailRow(
+            'Payment Method', paymentMethod.isNotEmpty ? paymentMethod : 'Cash'));
+        widgets.add(_detailRow('Receipt Type', receiptTypeLabel));
 
       case 'attendance':
         final moneyPaidInAttendance = _num('money_paid_in_attendance');
@@ -690,9 +729,9 @@ class _UniversalReceiptScreenState
           widgets.add(_detailRow(
               'Paid in Attendance', '$moneyPaidInAttendance $currency'));
         }
-        if (paymentMethod.isNotEmpty) {
-          widgets.add(_detailRow('Payment Method', paymentMethod));
-        }
+        widgets.add(_detailRow(
+            'Payment Method', paymentMethod.isNotEmpty ? paymentMethod : 'Cash'));
+        widgets.add(_detailRow('Receipt Type', receiptTypeLabel));
 
       case 'wallet':
         final plus = _num('plus');
@@ -719,6 +758,13 @@ class _UniversalReceiptScreenState
         if (source.isNotEmpty) {
           widgets.add(_detailRow('Source', source));
         }
+        widgets.add(_detailRow('Receipt Type', receiptTypeLabel));
+
+      // wallet_request / payment_request: their domain-specific fields are
+      // rendered by _buildInfoRows / wallet info, so here we only emit the
+      // Receipt Type line so every receipt is labelled consistently.
+      default:
+        widgets.add(_detailRow('Receipt Type', receiptTypeLabel));
     }
 
     if (widgets.isNotEmpty) {
@@ -801,67 +847,175 @@ class _UniversalReceiptScreenState
 
   List<Widget> _buildPriceBreakdown(String currency) {
     final breakdown = _map('price_breakdown');
-    if (breakdown.isEmpty) return [];
+    final classPayment = _map('class_payment_info');
 
-    final widgets = <Widget>[
+    num pbNum(String key) =>
+        breakdown[key] is num ? breakdown[key] as num : 0;
+    num cpNum(String key) =>
+        classPayment[key] is num ? classPayment[key] as num : 0;
+
+    // Determine payment type — session vs class.
+    final paymentType = (_str('class_payment_type').isNotEmpty
+            ? _str('class_payment_type')
+            : _str('payment_type'))
+        .toLowerCase();
+    final isSession = paymentType == 'session';
+
+    if (isSession) {
+      return _buildSessionBreakdown(currency, pbNum);
+    }
+    return _buildClassBreakdown(currency, pbNum, cpNum);
+  }
+
+  List<Widget> _buildSessionBreakdown(
+      String currency, num Function(String) pbNum) {
+    // Session price: prefer price_breakdown.session_price,
+    // fall back to top-level session_price.
+    num sessionPrice = pbNum('session_price');
+    if (sessionPrice <= 0) sessionPrice = _num('session_price');
+
+    // Wallet before / after — top-level fields.
+    final walletBefore = _num('wallet_balance_before');
+    final walletAfter = _num('wallet_balance_after');
+
+    // Payment amount paid in this session.
+    num payment = pbNum('total_money_paid');
+    if (payment <= 0) payment = _num('money_paid_in_attendance');
+    if (payment <= 0) payment = _num('money_paid');
+
+    if (sessionPrice <= 0 &&
+        walletBefore <= 0 &&
+        walletAfter <= 0 &&
+        payment <= 0) {
+      return [];
+    }
+
+    return [
       Text(
-        'Price Breakdown',
+        'Session Breakdown',
         style: AppTextStyles.bodyMedium.copyWith(
           fontWeight: FontWeight.w700,
           color: AppColors.primary,
         ),
       ),
       const SizedBox(height: 10),
-    ];
-
-    num pbNum(String key) =>
-        breakdown[key] is num ? breakdown[key] as num : 0;
-
-    // Session
-    final sessionPrice = pbNum('session_price');
-    final sessionCount = pbNum('session_count');
-    final sessionTotal = pbNum('session_total');
-    if (sessionTotal > 0) {
-      widgets.add(_breakdownRow(
-          'Session', '$sessionPrice × $sessionCount', '$sessionTotal'));
-    }
-
-    // Mock
-    final mockPrice = pbNum('mock_price');
-    final mockCount = pbNum('mock_count');
-    final mockTotal = pbNum('mock_total');
-    if (mockTotal > 0) {
-      widgets
-          .add(_breakdownRow('Mock', '$mockPrice × $mockCount', '$mockTotal'));
-    }
-
-    // Record
-    final recordPrice = pbNum('record_price');
-    final recordCount = pbNum('record_count');
-    final recordTotal = pbNum('record_total');
-    if (recordTotal > 0) {
-      widgets.add(_breakdownRow(
-          'Record', '$recordPrice × $recordCount', '$recordTotal'));
-    }
-
-    // Expenses
-    final expenses = pbNum('expenses');
-    if (expenses > 0) {
-      widgets.add(_breakdownRow('Expenses', '', '$expenses'));
-    }
-
-    // Total
-    final totalMoneyPaid = pbNum('total_money_paid');
-    if (totalMoneyPaid > 0) {
-      widgets.add(_buildTotalBox(totalMoneyPaid, currency));
-    }
-
-    widgets.addAll([
+      _detailRow('Session Price', '$sessionPrice $currency'),
+      _detailRow('Wallet Before', '$walletBefore $currency'),
+      _detailRow('Wallet After', '$walletAfter $currency'),
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.primary.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Payment',
+              style: AppTextStyles.bodyMedium.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.primary,
+              ),
+            ),
+            Text(
+              '$payment $currency',
+              style: AppTextStyles.titleLarge.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
       const SizedBox(height: 8),
       const Divider(height: 1),
       const SizedBox(height: 16),
-    ]);
-    return widgets;
+    ];
+  }
+
+  List<Widget> _buildClassBreakdown(String currency,
+      num Function(String) pbNum, num Function(String) cpNum) {
+    // ── Class Fees: prefer class_payment_info.class_fees,
+    // fall back to sum of price_breakdown components.
+    num classFees = cpNum('class_fees');
+    if (classFees <= 0) {
+      classFees = pbNum('session_total') +
+          pbNum('mock_total') +
+          pbNum('record_total') +
+          pbNum('expenses');
+    }
+
+    // ── Total Paid: prefer class_payment_info.total_paid,
+    // fall back to price_breakdown.total_money_paid then top-level.
+    num totalPaid = cpNum('total_paid');
+    if (totalPaid <= 0) totalPaid = pbNum('total_money_paid');
+    if (totalPaid <= 0) totalPaid = _num('money_paid_in_attendance');
+    if (totalPaid <= 0) totalPaid = _num('money_paid');
+
+    // ── Remaining: prefer class_payment_info.remaining, else compute.
+    num remaining = cpNum('remaining');
+    if (remaining == 0 && (classFees > 0 || totalPaid > 0)) {
+      remaining = classFees - totalPaid;
+    }
+
+    if (classFees <= 0 && totalPaid <= 0 && remaining == 0) {
+      return [];
+    }
+
+    final remainingColor = remaining > 0
+        ? AppColors.warning
+        : remaining < 0
+            ? AppColors.error
+            : AppColors.success;
+
+    return [
+      Text(
+        'Class Breakdown',
+        style: AppTextStyles.bodyMedium.copyWith(
+          fontWeight: FontWeight.w700,
+          color: AppColors.primary,
+        ),
+      ),
+      const SizedBox(height: 10),
+      _detailRow('Class Fees', '$classFees $currency'),
+      _detailRow('Total Paid', '$totalPaid $currency'),
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: remainingColor.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Remaining',
+              style: AppTextStyles.bodyMedium.copyWith(
+                fontWeight: FontWeight.w600,
+                color: remainingColor,
+              ),
+            ),
+            Text(
+              '$remaining $currency',
+              style: AppTextStyles.titleLarge.copyWith(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: remainingColor,
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 8),
+      const Divider(height: 1),
+      const SizedBox(height: 16),
+    ];
   }
 
   // ─── Wallet Info ──────────────────────────────────────
@@ -917,94 +1071,139 @@ class _UniversalReceiptScreenState
     return widgets;
   }
 
-  // ─── Finance Entries ──────────────────────────────────
+  // ─── Receipt Type Chip ────────────────────────────────
 
-  List<Widget> _buildFinanceEntries(String currency) {
-    final entries = _data?['finance_entries'];
-    if (entries == null || entries is! List || entries.isEmpty) return [];
+  Widget _buildReceiptTypeChip() {
+    final type = _str('receipt_type');
+    final source = _str('source').toLowerCase();
+    final plus = _num('plus');
+    final minus = _num('minus');
+
+    String label;
+    IconData icon;
+    switch (type) {
+      case 'attendance_request':
+        label = 'Attendance Request';
+        icon = Icons.assignment_turned_in_outlined;
+      case 'attendance':
+        label = 'Attendance Receipt';
+        icon = Icons.event_available_outlined;
+      case 'wallet':
+        if (source.contains('attendance')) {
+          label = 'Wallet · Attendance';
+          icon = Icons.account_balance_wallet_outlined;
+        } else if (plus > 0 && minus == 0) {
+          label = 'Add Money to Wallet';
+          icon = Icons.add_card_outlined;
+        } else if (minus > 0 && plus == 0) {
+          label = 'Wallet Deduction';
+          icon = Icons.remove_circle_outline;
+        } else {
+          label = 'Wallet Transaction';
+          icon = Icons.account_balance_wallet_outlined;
+        }
+      default:
+        label = 'Receipt';
+        icon = Icons.receipt_long_outlined;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white, size: 16),
+          const SizedBox(width: 8),
+          Text(
+            label,
+            style: AppTextStyles.bodySmall.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w700,
+              fontSize: 12.5,
+              letterSpacing: 0.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── Rejection Reason ─────────────────────────────────
+
+  List<Widget> _buildRejectionReason() {
+    final status = _str('status').toLowerCase();
+    if (!status.contains('reject') && !status.contains('cancel')) return [];
+
+    // Try multiple possible backend keys for the reason text.
+    String reason = '';
+    for (final key in const [
+      'rejection_reason',
+      'reject_reason',
+      'rejected_reason',
+      'reason_of_reject',
+      'reject_note',
+      'cancel_reason',
+      'cancellation_reason',
+      'reason',
+      'note',
+      'notes',
+    ]) {
+      final v = _str(key);
+      if (v.isNotEmpty) {
+        reason = v;
+        break;
+      }
+    }
+    if (reason.isEmpty) return [];
+
+    final isReject = status.contains('reject');
+    final accent = isReject ? AppColors.error : AppColors.warning;
+    final headerLabel =
+        isReject ? 'Reason of Rejection' : 'Reason of Cancellation';
 
     return [
-      Text(
-        'Finance Entries',
-        style: AppTextStyles.bodyMedium.copyWith(
-          fontWeight: FontWeight.w700,
-          color: AppColors.primary,
+      const SizedBox(height: 4),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: accent.withValues(alpha: 0.35)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.info_outline_rounded, size: 18, color: accent),
+                const SizedBox(width: 8),
+                Text(
+                  headerLabel,
+                  style: AppTextStyles.bodyMedium.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SelectableText(
+              reason,
+              style: AppTextStyles.bodyMedium.copyWith(
+                color: AppColors.textPrimary,
+                fontSize: 14,
+                height: 1.4,
+              ),
+            ),
+          ],
         ),
       ),
-      const SizedBox(height: 10),
-      ...entries.map<Widget>((entry) {
-        final e = Map<String, dynamic>.from(entry as Map);
-        final title = e['title']?.toString() ?? '';
-        final plus = e['plus'] is num ? e['plus'] as num : 0;
-        final minus = e['minus'] is num ? e['minus'] as num : 0;
-        final financeStatus = e['finance_status']?.toString() ?? '';
-        final statusColorHex = e['finance_status_color']?.toString() ?? '';
-
-        Color statusColor = AppColors.textSecondary;
-        if (statusColorHex.isNotEmpty) {
-          statusColor = _parseColor(statusColorHex, AppColors.textSecondary);
-        }
-
-        // Determine amount display
-        String amount = '';
-        if (plus > 0) amount = '+$plus $currency';
-        if (minus > 0) amount = '-$minus $currency';
-        if (amount.isEmpty) amount = '0 $currency';
-
-        return Container(
-          margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: statusColor.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (title.isNotEmpty)
-                      Text(
-                        title,
-                        style: AppTextStyles.bodySmall.copyWith(
-                          color: AppColors.textSecondary,
-                          fontSize: 12,
-                        ),
-                      ),
-                    Text(
-                      amount,
-                      style: AppTextStyles.bodyMedium
-                          .copyWith(fontWeight: FontWeight.w700),
-                    ),
-                  ],
-                ),
-              ),
-              if (financeStatus.isNotEmpty)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    financeStatus,
-                    style: AppTextStyles.bodySmall.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        );
-      }),
-      const SizedBox(height: 8),
-      const Divider(height: 1),
-      const SizedBox(height: 16),
     ];
   }
 
@@ -1012,6 +1211,8 @@ class _UniversalReceiptScreenState
 
   List<Widget> _buildInfoRows() {
     final rows = <Widget>[];
+    final type = _str('receipt_type');
+    final isWalletRequest = type == 'wallet_request';
 
     void addIf(String key, String label) {
       final v = _str(key);
@@ -1019,31 +1220,291 @@ class _UniversalReceiptScreenState
     }
 
     addIf('educational_system', 'Educational System');
-    addIf('class_group', 'Class Group');
+    // Class Group is not meaningful for wallet top-up requests — they aren't
+    // tied to a class until the money is later spent on attendance.
+    if (!isWalletRequest) {
+      addIf('class_group', 'Class Group');
+    }
     addIf('class_payment_type', 'Payment Type');
     // Fallback: some types use 'payment_type' instead of 'class_payment_type'
     if (_str('class_payment_type').isEmpty) {
       addIf('payment_type', 'Payment Type');
     }
-    // Replace 'MobileApp User' / 'mobileApp user' with the student's name
-    final rawAddedBy = _str('added_by');
-    if (rawAddedBy.isNotEmpty) {
-      final displayAddedBy = rawAddedBy.toLowerCase().contains('mobileapp')
-          ? ref.read(appStateProvider).studentName
-          : rawAddedBy;
-      if (displayAddedBy.isNotEmpty) {
-        rows.add(_detailRow('Added By', displayAddedBy));
+    addIf('confirmed_by', 'Confirmed By');
+
+    // Wallet-request specific: show how much the student paid via InstaPay.
+    if (isWalletRequest) {
+      final paid = _num('money_paid');
+      if (paid > 0) {
+        final currency = _str('currency').isEmpty ? 'EGP' : _str('currency');
+        rows.add(_detailRow('Paid Amount', '$paid $currency'));
       }
     }
-    addIf('approved_by', 'Approved By');
-    addIf('approved_date', 'Approved Date');
-    addIf('confirmed_by', 'Confirmed By');
-    addIf('request_added_by', 'Request Added By');
 
-    // Wallet-specific
-    addIf('wallet_notes', 'Notes');
+    // Wallet-specific notes — render as a polished block instead of a row.
+    final notes = _str('wallet_notes').trim();
+    if (notes.isNotEmpty) {
+      rows.add(_buildNotesBlock(notes));
+    }
 
     return rows;
+  }
+
+  Widget _buildNotesBlock(String notes) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppColors.primary.withValues(alpha: 0.15),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.sticky_note_2_outlined,
+                size: 16,
+                color: AppColors.primary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Notes',
+                style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            notes,
+            style: AppTextStyles.bodyMedium.copyWith(
+              fontSize: 14,
+              height: 1.35,
+              color: AppColors.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ─── InstaPay block ───────────────────────────────────
+
+  /// Renders the InstaPay proof (reference + "View Image" button) regardless
+  /// of approval status, whenever the backend reports `has_instapay = true`.
+  List<Widget> _buildInstapayBlock() {
+    final ip = _map('instapay');
+    if (ip.isEmpty) return const [];
+    if (ip['has_instapay'] != true) return const [];
+
+    final reference = (ip['transaction_reference'] ?? '').toString().trim();
+    final imageUrl = (ip['image_url'] ?? '').toString().trim();
+    final hasImage = ip['has_image'] == true && imageUrl.isNotEmpty;
+    final hasReference = ip['has_reference'] == true && reference.isNotEmpty;
+
+    if (!hasImage && !hasReference) return const [];
+
+    return [
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        decoration: BoxDecoration(
+          color: AppColors.accent.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.20)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.account_balance_outlined,
+                    size: 16, color: AppColors.accent),
+                const SizedBox(width: 6),
+                Text(
+                  'InstaPay',
+                  style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+            if (hasReference) ...[
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Reference Number',
+                          style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        SelectableText(
+                          reference,
+                          style: AppTextStyles.bodyMedium.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy',
+                    icon: const Icon(Icons.copy_rounded, size: 18),
+                    color: AppColors.accent,
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: reference));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Reference copied'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+            if (hasImage) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showInstapayImage(imageUrl),
+                  icon: const Icon(Icons.image_outlined, size: 18),
+                  label: const Text('View InstaPay Image'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.accent,
+                    side: BorderSide(
+                      color: AppColors.accent.withValues(alpha: 0.5),
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  void _showInstapayImage(String url) {
+    // Server requires the same auth/cookies our Dio client carries, so we
+    // fetch the bytes ourselves and render via Image.memory inside the
+    // dialog. Plain Image.network would hit the host without those headers
+    // and get a 403/HTML response → "Failed to load image".
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            FutureBuilder<Uint8List?>(
+              future: _fetchInstapayBytes(url),
+              builder: (context, snapshot) {
+                Widget content;
+                if (snapshot.connectionState != ConnectionState.done) {
+                  content = Container(
+                    height: 240,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const CircularProgressIndicator(
+                      color: Colors.white,
+                    ),
+                  );
+                } else if (snapshot.hasData && snapshot.data != null) {
+                  content = InteractiveViewer(
+                    minScale: 0.5,
+                    maxScale: 5,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Image.memory(snapshot.data!, fit: BoxFit.contain),
+                    ),
+                  );
+                } else {
+                  content = Container(
+                    height: 240,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.broken_image_outlined,
+                            color: Colors.white70, size: 40),
+                        SizedBox(height: 8),
+                        Text(
+                          'Failed to load image',
+                          style: TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+                return content;
+              },
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: CircleAvatar(
+                backgroundColor: Colors.black54,
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<Uint8List?> _fetchInstapayBytes(String url) async {
+    try {
+      final response = await DioClient.instance.dio.get<List<int>>(
+        url,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = response.data;
+      if (data == null) return null;
+      return Uint8List.fromList(data);
+    } catch (e) {
+      debugPrint('[InstapayImage] failed to load $url: $e');
+      return null;
+    }
   }
 
   // ─── Shared Widgets ───────────────────────────────────
@@ -1051,26 +1512,41 @@ class _UniversalReceiptScreenState
   Widget _buildTotalBox(num total, String currency) {
     return Container(
       width: double.infinity,
-      margin: const EdgeInsets.symmetric(vertical: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      margin: const EdgeInsets.symmetric(vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(10),
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            AppColors.primary.withValues(alpha: 0.10),
+            AppColors.accent.withValues(alpha: 0.14),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.20)),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            'Total',
-            style: AppTextStyles.bodyMedium.copyWith(
-              fontWeight: FontWeight.w600,
-              color: AppColors.primary,
-            ),
+          Row(
+            children: [
+              Icon(Icons.payments_rounded,
+                  size: 18, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Text(
+                'Total Paid',
+                style: AppTextStyles.bodyMedium.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                ),
+              ),
+            ],
           ),
           Text(
             '$total $currency',
             style: AppTextStyles.titleLarge.copyWith(
-              fontSize: 18,
+              fontSize: 19,
               fontWeight: FontWeight.w800,
               color: AppColors.primary,
             ),
@@ -1080,9 +1556,24 @@ class _UniversalReceiptScreenState
     );
   }
 
-  Widget _breakdownRow(String label, String detail, String amount) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+  Widget _breakdownRow(
+      String label, String detail, num amount, String currency) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            AppColors.primary.withValues(alpha: 0.05),
+            AppColors.accent.withValues(alpha: 0.07),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.12)),
+      ),
       child: Row(
         children: [
           Expanded(
@@ -1091,26 +1582,32 @@ class _UniversalReceiptScreenState
               children: [
                 Text(
                   label,
-                  style: AppTextStyles.bodySmall.copyWith(
-                    color: AppColors.textSecondary,
-                    fontSize: 13,
+                  style: AppTextStyles.bodyMedium.copyWith(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
                   ),
                 ),
-                if (detail.isNotEmpty)
+                if (detail.isNotEmpty) ...[
+                  const SizedBox(height: 2),
                   Text(
                     detail,
                     style: AppTextStyles.bodySmall.copyWith(
                       color: AppColors.textSecondary,
-                      fontSize: 11,
+                      fontSize: 12,
                     ),
                   ),
+                ],
               ],
             ),
           ),
           Text(
-            amount,
-            style: AppTextStyles.bodyMedium
-                .copyWith(fontWeight: FontWeight.w700, fontSize: 15),
+            '$amount $currency',
+            style: AppTextStyles.titleLarge.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: AppColors.primary,
+            ),
           ),
         ],
       ),

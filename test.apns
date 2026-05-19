@@ -1,0 +1,14 @@
+{
+  "Simulator Target Bundle": "com.mycompany.ogscenter",
+  "aps": {
+    "alert": {
+      "title": "Payment Approved",
+      "body": "Your receipt #1234 has been approved. Tap to view."
+    },
+    "sound": "default",
+    "badge": 1
+  },
+  "initialPageName": "/notifications",
+  "type": "receipt_approved",
+  "record_id": "1234"
+}

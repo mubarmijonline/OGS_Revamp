@@ -20,12 +20,21 @@ class WhatsAppOTPScreen extends ConsumerStatefulWidget {
   final String accountType;
   /// If non-null, student account will be created after OTP confirmation (PRD flow).
   final Map<String, dynamic>? registrationData;
+  /// Email captured at registration. Forwarded to `/send_wa_code` on resend
+  /// so the backend can fall back to email if WhatsApp is unavailable.
+  final String? email;
+  /// Delivery method reported by the initial `/send_wa_code` call
+  /// (`whatsapp` or `email`). Used to show an info banner explaining
+  /// where the code was actually sent.
+  final String? deliveryMethod;
 
   const WhatsAppOTPScreen({
     super.key,
     required this.mobile,
     required this.accountType,
     this.registrationData,
+    this.email,
+    this.deliveryMethod,
   });
 
   @override
@@ -35,7 +44,8 @@ class WhatsAppOTPScreen extends ConsumerStatefulWidget {
 class _WhatsAppOTPScreenState extends ConsumerState<WhatsAppOTPScreen> {
   final _pinController = TextEditingController();
   bool _isLoading = false;
-  int _countdown = 60;
+  static const int _countdownSeconds = 5 * 60; // 5 minutes
+  int _countdown = _countdownSeconds;
   Timer? _timer;
   bool _canResend = false;
 
@@ -43,10 +53,30 @@ class _WhatsAppOTPScreenState extends ConsumerState<WhatsAppOTPScreen> {
   void initState() {
     super.initState();
     _startCountdown();
+    // If the initial /send_wa_code fell back to email, surface a one-shot
+    // banner so the user knows to check their inbox instead of WhatsApp.
+    if (widget.deliveryMethod == 'email') {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final email = widget.email ?? '';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              email.isNotEmpty
+                  ? 'WhatsApp unavailable — verification code was emailed to $email'
+                  : 'WhatsApp unavailable — verification code was sent via email',
+            ),
+            backgroundColor: AppColors.success,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      });
+    }
   }
 
   void _startCountdown() {
-    _countdown = 60;
+    _countdown = _countdownSeconds;
     _canResend = false;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -257,6 +287,13 @@ class _WhatsAppOTPScreenState extends ConsumerState<WhatsAppOTPScreen> {
     }
   }
 
+  /// Format remaining seconds as M:SS
+  static String _formatCountdown(int totalSeconds) {
+    final m = totalSeconds ~/ 60;
+    final s = totalSeconds % 60;
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   /// Safely parse a dynamic value to int
   static int? _safeInt(dynamic value) {
     if (value == null) return null;
@@ -271,19 +308,31 @@ class _WhatsAppOTPScreenState extends ConsumerState<WhatsAppOTPScreen> {
 
     try {
       final authRepo = ref.read(authRepositoryProvider);
-      await authRepo.sendWaCode(
+      final result = await authRepo.sendWaCode(
         mobile: widget.mobile,
         accountType: widget.accountType,
+        email: widget.email,
       );
 
       if (!mounted) return;
 
       _startCountdown();
+      final deliveryMethod =
+          result.data?['delivery_method']?.toString() ?? 'whatsapp';
+      final isEmail = deliveryMethod == 'email';
+      final email = widget.email ?? '';
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Code sent successfully!'),
+        SnackBar(
+          content: Text(
+            isEmail
+                ? (email.isNotEmpty
+                    ? 'WhatsApp unavailable — code emailed to $email'
+                    : 'WhatsApp unavailable — code sent via email')
+                : 'Code sent successfully!',
+          ),
           backgroundColor: AppColors.success,
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
         ),
       );
     } catch (e) {
@@ -420,7 +469,7 @@ class _WhatsAppOTPScreenState extends ConsumerState<WhatsAppOTPScreen> {
                   )
                 else
                   Text(
-                    'Resend code in ${_countdown}s',
+                    'Resend code in ${_formatCountdown(_countdown)}',
                     style: AppTextStyles.bodyMedium.copyWith(
                       color: AppColors.textSecondary,
                     ),

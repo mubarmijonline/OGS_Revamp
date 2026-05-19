@@ -253,9 +253,13 @@ class ContactScreen extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Avatar with glow
-                  Container(
+                  Center(
+                    child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
@@ -292,45 +296,51 @@ class ContactScreen extends StatelessWidget {
                         curve: Curves.elasticOut,
                       )
                       .fadeIn(duration: 300.ms),
+                  ),
 
                   const SizedBox(height: 18),
 
-                  Text(
-                    'Get in Touch',
-                    style: AppTextStyles.displayLarge.copyWith(
-                      color: Colors.white,
-                      fontSize: 26,
-                      letterSpacing: -0.3,
-                    ),
-                  ).animate().fadeIn(delay: 150.ms, duration: 400.ms),
+                  Center(
+                    child: Text(
+                      'Get in Touch',
+                      textAlign: TextAlign.center,
+                      style: AppTextStyles.displayLarge.copyWith(
+                        color: Colors.white,
+                        fontSize: 26,
+                        letterSpacing: -0.3,
+                      ),
+                    ).animate().fadeIn(delay: 150.ms, duration: 400.ms),
+                  ),
 
                   const SizedBox(height: 6),
 
                   // Frosted pill subtitle
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 18, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.15),
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 18, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.15),
+                            ),
                           ),
-                        ),
-                        child: Text(
-                          'We\'re here to help you succeed',
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            letterSpacing: 0.2,
+                          child: Text(
+                            'We\'re here to help you succeed',
+                            style: AppTextStyles.bodySmall.copyWith(
+                              color: Colors.white.withValues(alpha: 0.9),
+                              letterSpacing: 0.2,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ).animate().fadeIn(delay: 250.ms, duration: 400.ms),
+                    ).animate().fadeIn(delay: 250.ms, duration: 400.ms),
+                  ),
                 ],
               ),
             ),

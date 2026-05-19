@@ -10,6 +10,10 @@ import '../../features/auth/presentation/whatsapp_otp_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/home/presentation/notifications_screen.dart';
 import '../../features/home/presentation/recent_activity_screen.dart';
+import '../../features/home/presentation/wallet_activity_screen.dart';
+import '../../features/home/presentation/attendance_activity_screen.dart';
+import '../../features/home/presentation/track_requests_screen.dart';
+import '../../features/home/presentation/subject_activity_detail_screen.dart';
 import '../../features/registration/presentation/registration_screen.dart';
 import '../../features/registration/presentation/registration_request_screen.dart';
 import '../../features/contact/presentation/contact_screen.dart';
@@ -22,7 +26,6 @@ import '../../features/classes/presentation/universal_receipt_screen.dart';
 import '../../features/classes/presentation/wallet_transaction_screen.dart';
 import '../../features/classes/presentation/rating_screen.dart';
 import '../../features/attendance/presentation/attendance_request_screen.dart';
-import '../../features/attendance/presentation/attendance_request_list_screen.dart';
 import '../../features/wallet/presentation/wallet_request_screen.dart';
 import '../../features/attendance/presentation/att_success_screen.dart';
 import '../../features/wallet/presentation/wallet_success_screen.dart';
@@ -88,6 +91,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             mobile: extra['mobile'] as String? ?? '',
             accountType: extra['accountType'] as String? ?? 'student',
             registrationData: extra['registrationData'] as Map<String, dynamic>?,
+            email: extra['email'] as String?,
+            deliveryMethod: extra['deliveryMethod'] as String?,
           );
         },
       ),
@@ -244,10 +249,48 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const NotificationsScreen(),
       ),
 
-      // Recent Activity
+      // Recent Activity (legacy path — now opens Wallet Activity per revamp)
       GoRoute(
         path: RouteNames.recentActivity,
         name: 'recentActivity',
+        builder: (context, state) => const WalletActivityScreen(),
+      ),
+
+      // Wallet Activity — grouped by subject, collapsible quick overview
+      GoRoute(
+        path: RouteNames.walletActivity,
+        name: 'walletActivity',
+        builder: (context, state) => const WalletActivityScreen(),
+      ),
+
+      // Attendance Activity — attendances + requests + add-money grouped
+      GoRoute(
+        path: RouteNames.attendanceActivity,
+        name: 'attendanceActivity',
+        builder: (context, state) => const AttendanceActivityScreen(),
+      ),
+
+      // Track Your Requests — attendance + wallet + payment requests grouped
+      GoRoute(
+        path: RouteNames.trackRequests,
+        name: 'trackRequests',
+        builder: (context, state) => const TrackRequestsScreen(),
+      ),
+
+      // Subject Activity Detail — "Show More" target
+      GoRoute(
+        path: RouteNames.subjectActivityDetail,
+        name: 'subjectActivityDetail',
+        builder: (context, state) {
+          final args = state.extra as SubjectActivityDetailArgs;
+          return SubjectActivityDetailScreen(args: args);
+        },
+      ),
+
+      // Legacy Recent Activity Screen — kept reachable for any existing deep links
+      GoRoute(
+        path: '/_legacyRecentActivity',
+        name: 'legacyRecentActivity',
         builder: (context, state) => const RecentActivityScreen(),
       ),
 
@@ -321,11 +364,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const ChooseStudentScreen(),
       ),
 
-      // Attendance Request List
+      // Attendance Request List (legacy path — opens new Attendance Activity)
       GoRoute(
         path: RouteNames.attendanceRequestList,
         name: 'attendanceRequestList',
-        builder: (context, state) => const AttendanceRequestListScreen(),
+        builder: (context, state) => const AttendanceActivityScreen(),
       ),
 
       // Registration Request

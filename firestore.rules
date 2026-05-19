@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /app_version/{document} {
+      allow read: if true;
+      allow create, write, delete: if false;
+    }
+
+    match /student_activity/{document} {
+      allow read, create, write, delete: if true;   // consider tightening
+    }
+
+    match /rating/{document} {
+      allow read, create, write, delete: if true;   // consider tightening
+    }
+
+    match /ff_user_push_notifications/{document} {
+      allow create: if /databases/$(database)/documents/user/$(request.auth.uid)
+                       == request.resource.data.sender;
+      allow read, write, delete: if false;
+    }
+
+    match /notification/{document} {
+      allow read, create, write, delete: if true;   // consider tightening
+    }
+
+    // ---- USER DOCS + their FCM token subcollection ----
+    match /user/{uid} {
+      allow read, create, write, delete: if true;   // existing behavior preserved
+
+      // NEW: allow the signed-in user to register/refresh/delete their own FCM tokens
+      match /fcm_tokens/{tokenId} {
+        allow read, write, delete: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+
+    // FlutterFlow service-account escape hatch (kept as-is)
+    match /{document=**} {
+      allow read, write: if request.auth.token.email.matches("firebase@flutterflow.io");
+    }
+
+    // Default deny (kept as-is, must remain LAST)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -14,7 +14,7 @@ class ForceUpdateScreen extends StatelessWidget {
   static const _playStoreUrl =
       'https://play.google.com/store/apps/details?id=com.mycompany.ogscenter';
   static const _appStoreUrl =
-      'https://apps.apple.com/app/ogs-center/id123456789';
+      'https://apps.apple.com/eg/app/ogs-hub/id6739254942';
 
   Future<void> _openStore() async {
     final url = Platform.isIOS ? _appStoreUrl : _playStoreUrl;
